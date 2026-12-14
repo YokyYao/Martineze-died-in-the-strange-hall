@@ -87,6 +87,9 @@ struct Walk {
     bool w=false,a=false,s=false,d=false,left=false,right=false,up=false,down=false;
     float heading=-.14f,elev=.96f,swing=0,goal=0,zoom=1;
     int seen=0,reading=-1,page=0,beat=0,stepSound=0,doorSound=0;
+    // A keepsake has a physical location and a reading, but no case bit.
+    static constexpr int Caddy=5;
+    bool collectedLetter=false,searchAgain=false,openLetter=false;
     int target=-1,thought=-1;float approach=0,back=0;bool withdrawing=false,paperSound=false;
     void finishRead(){
         reading=-1;
@@ -183,15 +186,22 @@ struct Walk {
         if(abs(x)<1.94&&abs(z-4)<1.52&&door[0].t>=.995&&
            (ahead(.84f,3.32f,2.34)||ahead(-.84f,3.32f,2.34)))return 5;
         if(abs(x)<2.48&&ahead(2.04,-.08,2.27))return 6;
-        if(abs(x+5)<2.19&&z> -3.94&&distance(x+5,z+1.69)<1.99)return 7;
-        if(!(seen&8)&&ahead(-5.125,3.61,1.98))return 8;
-        if(!(seen&16)&&z< -4&&ahead(-4.721,-5.958,2.104))return 9;
+        if(x< -2.70f&&z> -3.82f&&pitch<-.293f&&ahead(-3.372f,-2.224f,1.55f)){
+            float dx=-3.372f-x,dz=-2.224f-z;
+            if(dx*sinf(yaw)-dz*cosf(yaw)>.66f*distance(dx,dz))return 5+Caddy;
+        }
+        if(abs(x+5)<2.19&&z> -3.94&&pitch<-.188f&&ahead(-5,-1.69f,1.935f))return 7;
+        if(!(seen&8)&&ahead(-5.125,3.61,1.616f))return 8;
+        if(!(seen&16)&&z< -4&&ahead(-4.721,-5.958,1.689f))return 9;
         return -1;
     }
     int count()const{return __builtin_popcount((unsigned int)seen);}
     void action(){
         guideTime=0;
-        if(reading>=0){finishRead();return;}
+        if(reading>=0){
+            if(reading==Caddy&&!searchAgain)openLetter=true;
+            finishRead();return;
+        }
         if(target>=0)return;
         if(notes||survey){notes=survey=false;return;}
         int j=interaction();
@@ -199,6 +209,7 @@ struct Walk {
         if(j<5){approachDoor(j);return;}
         int item=j-5;
         if((seen&(1<<item))&&item>=3){notes=true;stop();return;}
+        if(item==Caddy){searchAgain=collectedLetter;openLetter=false;}
         target=item;stop();approach=back=0;withdrawing=false;
     }
     void turn(float dx,float dy){
@@ -227,10 +238,16 @@ struct Walk {
                 if(back>=1){target=-1;back=approach=0;withdrawing=false;stop();}
             }else if(approach<1){
                 float prev=approach;
-                approach=sat(approach+dt/(target>=3?2.43f:target==2?1.59f:1.13f));
+                approach=sat(approach+dt/(target==Caddy?3.69f:target>=3?2.43f:target==2?1.59f:1.13f));
+                if(target==Caddy&&prev<.752f&&approach>=.752f)paperSound=true;
                 if(prev<.532&&approach>=.532&&target>=3)paperSound=true;
                 if(prev<.714&&approach>=.714&&target<3)thought=target;
-                if(approach==1){reading=target;seen|=1<<target;stop();}
+                if(approach==1){
+                    reading=target;
+                    if(target==Caddy)collectedLetter=true;
+                    else seen|=1<<target;
+                    stop();
+                }
             }
             return;
         }

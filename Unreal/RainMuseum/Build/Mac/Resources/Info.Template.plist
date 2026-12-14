@@ -5,12 +5,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>巨人馆·Unreal</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.10.0</string>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<string>0.11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<false/>
 	<key>ITSAppUsesNonExemptEncryption</key>

@@ -1,6 +1,7 @@
 #include "RainInterview.h"
 #include "StoryThreads.h"
 #include "RainPlayer.h"
+#include "RainInput.h"
 #include "RainWitness.h"
 #include "Components/AudioComponent.h"
 #include "Engine/Engine.h"
@@ -8,14 +9,13 @@
 #include "Engine/UserInterfaceSettings.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
-#include "HttpModule.h"
+#include "EastActor.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Base64.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Interfaces/IHttpRequest.h"
-#include "Interfaces/IHttpResponse.h"
+
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Sound/SoundWaveProcedural.h"
@@ -27,22 +27,6 @@ namespace EastInterview {
 #include "IslandLines.inl"
 #include "Articulation.inl"
 static_assert(UE_ARRAY_COUNT(IslandArticulation::Records)==UE_ARRAY_COUNT(Takes));
-const TCHAR* Addr=TEXT("http://127.0.0.1:8917");
-TSharedRef<IHttpRequest,ESPMode::ThreadSafe> Post(const TCHAR* Path,TSharedRef<FJsonObject> Object){
-    auto Request=FHttpModule::Get().CreateRequest();
-    Request->SetURL(FString(Addr)+Path);
-    Request->SetVerb(TEXT("POST"));
-    Request->SetHeader(TEXT("Origin"),Addr);
-    Request->SetHeader(TEXT("Content-Type"),TEXT("application/json"));
-    Request->SetTimeout(43.f);
-    FString Payload;
-    FJsonSerializer::Serialize(Object,TJsonWriterFactory<>::Create(&Payload));
-    Request->SetContentAsString(Payload);
-    return Request;
-}
-bool Good(const FHttpResponsePtr& R,bool OK){
-    return OK&&R.IsValid()&&R->GetResponseCode()==200&&R->GetURL().StartsWith(FString(Addr)+TEXT("/"));
-}
 float Ease(float P){P=FMath::Clamp(P,0.f,1.f);return P*P*(3.f-2.f*P);}
 }
 using namespace EastInterview;
@@ -61,16 +45,13 @@ int URainInterview::Option(int i)const{
 }
 void URainInterview::Controls(bool FreeCursor){
     if(bSimulated||!IsValid(Player))return;
-    if(auto PC=Cast<APlayerController>(Player->GetController())){
-        PC->bShowMouseCursor=FreeCursor;
-        if(FreeCursor)PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
-        else PC->SetInputMode(FInputModeGameOnly());
-    }
+    if(Player->Interface)
+        Player->Interface->Mode(Cast<APlayerController>(Player->GetController()),FreeCursor,Edit,true);
 }
 void URainInterview::Enter(int seen,bool bSim){
     if(!IsValid(Actor)||!Actor->Ready()||Listening())return;
     SceneSeen=seen;bSimulated=bSim;RecentGesture=Actor->RecentGesture;
-    Time=0;Hover=-1;Choice=0;Guard=.22f;Line=-1;
+    Time=0;Hover=-1;Choice=0;Guard=.04f;Line=-1;
     bUnavailable=false;bExhibits=bHistory=false;State=EBeat::Choose;Buttons.Reset();
     Controls(true);
 }
@@ -101,7 +82,7 @@ void URainInterview::OpenEditor(){
             SAssignNew(Edit,SEditableTextBox)
               .HintText(FText::FromString(TEXT("我想问你……")))
               .Font(FCoreStyle::GetDefaultFontStyle("Regular",FMath::Clamp(FMath::RoundToInt(Size.Y/(54.*Dpi)),14,28)))
-              .Padding(FMargin(18.f,10.f)).AllowContextMenu(false)
+              .Padding(FMargin(18.f,10.f)).AllowContextMenu(false).ClearKeyboardFocusOnCommit(false)
               .ForegroundColor(FLinearColor(.986f,.94f,.831f))
               .FocusedForegroundColor(FLinearColor(.986f,.94f,.831f))
               .BackgroundColor(FLinearColor(.026f,.044f,.060f,.98f))
@@ -112,13 +93,13 @@ void URainInterview::OpenEditor(){
                 return FReply::Unhandled();
               })
               .OnTextCommitted_Lambda([Weak](const FText& Text,ETextCommit::Type Why){
-                if(!Weak.IsValid())return;
-                if(Why==ETextCommit::OnEnter)Weak->CommitEditor(Text);
-                else Weak->bCancel=true;
+                if(Weak.IsValid()&&Weak->State==EBeat::Type&&Why==ETextCommit::OnEnter)
+                    Weak->CommitEditor(Text);
               })
         ]
     ];
     GEngine->GameViewport->AddViewportWidgetContent(Overlay.ToSharedRef(),71);
+    Controls(true);
     // A headless screenshot run has no native input-method window.
     if(!bSimulated||!FParse::Param(FCommandLine::Get(),TEXT("RenderOffscreen")))
         FSlateApplication::Get().SetKeyboardFocus(Edit,EFocusCause::SetDirectly);
@@ -173,25 +154,29 @@ void URainInterview::FreeQuestion(const FString& text,int Show){
     // The question is read in Tower's voice. Only the original user wording
     // goes to the witness, so translations never affect intent or case state.
     // Cached questions can be heard immediately, including when offline.
-    for(const auto& Cue:Questions)if(Question==Cue.Zh||Question.Equals(Cue.En,ESearchCase::IgnoreCase)){
+    auto clean=[](FString Line){
+        Line.TrimStartAndEndInline();
+        Line.ReplaceInline(TEXT("，"),TEXT(""));
+        Line.ReplaceInline(TEXT(" "),TEXT(""));
+        while(!Line.IsEmpty()&&FString(TEXT("。？?!！.")).Contains(Line.Right(1)))Line.LeftChopInline(1);
+        return Line.ToLower();
+    };
+    FString ordinary=clean(Question);
+    for(const auto& Cue:Questions)if(ordinary==clean(Cue.Zh)||ordinary==clean(Cue.En)){
         if(Cached(Cue.Zh,Cue.En,Cue.File,true)){AskWitness(Active);return;}
         break;
     }
     auto Text=MakeShared<FJsonObject>();
     Text->SetNumberField(TEXT("id"),2);
     Text->SetStringField(TEXT("question"),Question);
-    auto Speak=Post(TEXT("/question"),Text);
-    // Keep the reading alive when the local language model shares Metal with
-    // an offline renderer. Normal latency is much shorter. Escape and skip
-    // still cancel the current turn through its request id.
-    Speak->SetTimeout(39.f);
-    Speak->OnProcessRequestComplete().BindWeakLambda(this,[this,Active](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+    auto ReadQuestion=[this,Active,Weak=TWeakObjectPtr<URainInterview>(this)](const FEastReply& R){
+        if(!Weak.IsValid())return;
         if(Turn!=Active||State!=EBeat::Thinking)return;
-        if(!OK&&!R.IsValid()){LocalFallback();return;}
+        if(!R.OK()){LocalFallback();return;}
         TSharedPtr<FJsonObject> Reading;
         FString Zh,En,Encoded;TArray<uint8> PCM;
-        if(Good(R,OK)&&R->GetContent().Num()<=1400000&&
-           FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R->GetContentAsString()),Reading)&&Reading.IsValid()&&
+        if(R.OK()&&R.Bytes.Num()<=1400000&&
+           FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R.Text()),Reading)&&Reading.IsValid()&&
            Reading->TryGetStringField(TEXT("zh"),Zh)&&Reading->TryGetStringField(TEXT("en"),En)&&
            Reading->TryGetStringField(TEXT("wav"),Encoded)&&!Zh.IsEmpty()&&Zh.Len()<=188&&!En.IsEmpty()&&En.Len()<=240&&
            FBase64::Decode(Encoded,PCM)){
@@ -199,8 +184,8 @@ void URainInterview::FreeQuestion(const FString& text,int Show){
         }
         // A missing reading should not prevent a valid interview from continuing.
         AskWitness(Active);
-    });
-    if(!Speak->ProcessRequest()&&Turn==Active&&State==EBeat::Thinking)LocalFallback();
+    };
+    if(!Player->LocalActor->Request(TEXT("/question"),Text,39.f,ReadQuestion))LocalFallback();
 }
 void URainInterview::AskWitness(int Active){
     if(Turn!=Active||!Waiting())return;
@@ -222,13 +207,13 @@ void URainInterview::AskWitness(int Active){
         Log.Add(MakeShared<FJsonValueArray>(Pair));
     }
     J->SetArrayField(TEXT("history"),Log);
-    auto Ask=Post(TEXT("/talk"),J);
-    Ask->OnProcessRequestComplete().BindWeakLambda(this,[this,Active](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+    auto AnswerText=[this,Active,Weak=TWeakObjectPtr<URainInterview>(this)](const FEastReply& R){
+        if(!Weak.IsValid())return;
         if(Turn!=Active||!Waiting())return;
         TSharedPtr<FJsonObject> Answer;
         FString Zh,En;
-        if(!Good(R,OK)||R->GetContent().Num()>15000||
-           !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R->GetContentAsString()),Answer)||
+        if(!R.OK()||R.Bytes.Num()>15000||
+           !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R.Text()),Answer)||
            !Answer.IsValid()||!Answer->TryGetStringField(TEXT("reply"),Zh)||!Answer->TryGetStringField(TEXT("en"),En)||
            Zh.IsEmpty()||Zh.Len()>185||En.IsEmpty()||En.Len()>800){AnswerFailed();return;}
 #if !UE_BUILD_SHIPPING
@@ -269,23 +254,24 @@ void URainInterview::AskWitness(int Active){
             }
         }
         ListenForAnswer(Zh,En);
-    });
-    if(!Ask->ProcessRequest()&&Waiting())AnswerFailed();
+    };
+    if(!Player->LocalActor->Request(TEXT("/talk"),J,39.f,AnswerText)&&Waiting())AnswerFailed();
 }
 void URainInterview::ListenForAnswer(const FString& Zh,const FString& En){
     auto J=MakeShared<FJsonObject>();J->SetStringField(TEXT("en"),En);J->SetNumberField(TEXT("id"),1);
     J->SetNumberField(TEXT("pose"),LivePose);
-    auto Listen=Post(TEXT("/voice"),J);int Active=Turn;
-    Listen->OnProcessRequestComplete().BindWeakLambda(this,[this,Active,Zh,En](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+    int Active=Turn;
+    auto AnswerVoice=[this,Active,Zh,En,Weak=TWeakObjectPtr<URainInterview>(this)](const FEastReply& R){
+        if(!Weak.IsValid())return;
         if(Active!=Turn||!Waiting())return;
-        if(!Good(R,OK)||R->GetContent().Num()>4*1024*1024){AnswerFailed();return;}
+        if(!R.OK()||R.Bytes.Num()>4*1024*1024){AnswerFailed();return;}
         if(State==EBeat::OwnLine){
             // A quick answer must not interrupt the player's question.
-            BufferedZh=Zh;BufferedEn=En;BufferedWave=R->GetContent();
+            BufferedZh=Zh;BufferedEn=En;BufferedWave=R.Bytes;
             if(BufferedWave.IsEmpty())AnswerFailed();
-        }else if(!Receive(Zh,En,R->GetContent()))AnswerFailed();
-    });
-    if(!Listen->ProcessRequest()&&Waiting())AnswerFailed();
+        }else if(!Receive(Zh,En,R.Bytes))AnswerFailed();
+    };
+    if(!Player->LocalActor->Request(TEXT("/voice"),J,24.f,AnswerVoice)&&Waiting())AnswerFailed();
 }
 void URainInterview::AnswerFailed(){
     if(State==EBeat::OwnLine){bNoReply=true;return;}
@@ -427,25 +413,34 @@ void URainInterview::Advance(float dt){
     if(!Listening())return;
     Time+=dt;Guard-=dt;
     if(State==EBeat::Type){
+        if(!bSimulated)if(auto PC=Cast<APlayerController>(Player->GetController())){
+            if(FRainInput::Hit(PC,EKeys::Escape)||FRainInput::Hit(PC,EKeys::RightMouseButton))bCancel=true;
+            if(Edit&&!bCancel&&FRainInput::Hit(PC,EKeys::Enter))CommitEditor(Edit->GetText());
+        }
         if(!bCancel&&!bCommit)return;
-        bool Go=bCommit;DropEditor();Controls(true);Guard=.17f;
+        if(!bCancel&&CommitText.IsEmpty()){bCommit=false;return;}
+        bool Go=bCommit&&!bCancel;DropEditor();Controls(true);Guard=.17f;
         State=EBeat::Choose;
         if(Go)FreeQuestion(CommitText);
         return;
     }
     bool skip=false;
     if(!bSimulated)if(auto PC=Cast<APlayerController>(Player->GetController())){
-        auto Hit=[PC](FKey k){return PC->WasInputKeyJustPressed(k);};
+        auto Hit=[PC](FKey k){return FRainInput::Hit(PC,k);};
         if(Hit(EKeys::Escape)||Hit(EKeys::RightMouseButton)){
             if(InspectingNotes()){bExhibits=bHistory=false;Guard=.1f;Buttons.Reset();Hover=-1;return;}
             Leave();return;
         }
         skip=Hit(EKeys::SpaceBar)||Hit(EKeys::Enter)||Hit(EKeys::LeftMouseButton);
         if(State==EBeat::Choose&&Guard<=0){
-            float px=0,py=0;
-            Hover=-1;
-            if(PC->GetMousePosition(px,py))for(int k=0;k<Buttons.Num();k++)
-                if(Buttons[k].IsInside(FVector2D(px,py))){Hover=k;break;}
+            if(Hit(EKeys::I)){Player->LocalAI(!Player->LocalActor->Enabled());return;}
+            auto Mouse=Player->Interface;
+            if(Mouse&&(Mouse->Moved||Hit(EKeys::LeftMouseButton))){
+                Hover=-1;
+                if(Mouse->Inside)for(int k=0;k<Buttons.Num();k++)
+                    if(Buttons[k].IsInside(Mouse->Point)){Hover=k;break;}
+            }
+            if(Hit(EKeys::Up)||Hit(EKeys::Down)||Hit(EKeys::S)||Hit(EKeys::W))Hover=-1;
             if(Hit(EKeys::J)&&!History.IsEmpty()){
                 if(bHistory)bHistory=false;else ShowRecords(true);
                 return;
@@ -479,7 +474,7 @@ void URainInterview::Advance(float dt){
             else if(Hit(EKeys::Three)||Hit(EKeys::NumPadThree))MenuAction(2);
             else if(Hit(EKeys::T))MenuAction(3);
             else if(Hit(EKeys::E)||Hit(EKeys::Enter)||Hit(EKeys::SpaceBar))MenuAction(Choice);
-            else if(Hit(EKeys::LeftMouseButton)&&Hover>=0)MenuAction(Hover);
+            else if(Hit(EKeys::LeftMouseButton)&&Hover>=0&&(Hover<5||(Hover==5&&SceneSeen)||(Hover==6&&!History.IsEmpty())))MenuAction(Hover);
             return;
         }
     }
@@ -607,6 +602,10 @@ void URainInterview::Draw(ARainHUD* Hud,float W,float H){
             label(TEXT("Esc        收起手记"),x,y+282*sc,1.05f,dim);
             return;
         }
+        float ChipX=x+176*sc,ChipY=y-78*sc;
+        bool bright=Player->Interface&&Player->Interface->Target(EKeys::I,ChipX-13*sc,ChipY-10*sc,264*sc,48*sc);
+        Hud->DrawRect(FLinearColor(.009,.021,.028,bright?.94f:.73f),ChipX-13*sc,ChipY-10*sc,264*sc,48*sc);
+        label(TEXT("I    本地 AI   ·   ")+Player->ActorStatus(),ChipX,ChipY,1.03f,bright||Player->LocalActor->Enabled()?gold:dim,false,239*sc);
         label(TEXT("恋  人"),x,y-sc*87,1.91,paper);
         label(TEXT("T H E   L O V E R S"),x+sc*2,y-sc*47,.78,gold);
         Hud->DrawLine(x,y-sc*17,x+64*sc,y-sc*17,FLinearColor(.87,.49,.17,K),1.18*sc);
@@ -633,14 +632,21 @@ void URainInterview::Draw(ARainHUD* Hud,float W,float H){
             label(TEXT("她刚才说"),W*.066f,H-height-79*sc,.92f,gold);
             label(History.Last().Value,W*.066f,H-height-46*sc,1.06f,paper,false,W*.45f);
         }
-        if(bUnavailable)label(TEXT("正在使用录好的对白     ·     用「启动巨人馆对话」可开启本机模型"),W*.5,H-38*sc,.991,dim,true,W*.86f);
+        if(bUnavailable)label(Player->LocalActor->Enabled()?TEXT("这次使用已录对白"):TEXT("已录对白     ·     按 I 打开本地 AI"),W*.5,H-38*sc,.991,dim,true,W*.86f);
         return;
     }
     if(State==EBeat::Type){
         float bw=FMath::Clamp(W*.54f,270.f,846.f);
         float underline=H-FMath::Clamp(H*.078f,25.f,98.f)+1;
         Hud->DrawLine((W-bw)/2,underline,(W+bw)/2,underline,FLinearColor(.72,.47,.18,.67),1.12f*sc);
-        label(TEXT("Enter    提问             Esc    取消"),W*.5f,H-38*sc,1.05f,gold,true);
+        auto action=[&](FKey Key,const TCHAR* Caption,float dx){
+            float X=W*.5f+dx*sc,Y=H-37*sc;
+            bool lit=Player->Interface&&Player->Interface->Target(Key,X-79*sc,Y-9*sc,158*sc,42*sc);
+            if(lit)Hud->DrawRect(FLinearColor(.33,.19,.08,.55),X-79*sc,Y-9*sc,158*sc,41*sc);
+            label(Caption,X,Y,1.05f,lit?paper:gold,true);
+        };
+        action(EKeys::Enter,TEXT("Enter    提问"),-91);
+        action(EKeys::Escape,TEXT("Esc    取消"),91);
         return;
     }
     if(State==EBeat::Thinking){

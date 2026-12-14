@@ -4,7 +4,7 @@ namespace Archive {
     const FVector Motor(-6730.,-6200.,-12450.);
     const FVector Bench(1580.,6300.,-12130.);
     const TCHAR* Cards[]={TEXT("把手"),TEXT("表盘"),TEXT("地板"),TEXT("报告"),TEXT("航行记录")};
-    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven};
     float ViewRatio(){
         FVector2D extent(16,9);
         if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(extent);
@@ -13,6 +13,31 @@ namespace Archive {
     float GiantAngle(float t){
         return RainWalk::Winding::incline(t);
     }
+}
+void ARainPlayer::InstallInserts(){
+    auto part=[this](const TCHAR* Name){
+        auto* Comp=NewObject<UStaticMeshComponent>(this);
+        Comp->SetMobility(EComponentMobility::Movable);
+        Comp->SetAbsolute(true,true,true);
+        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Comp->SetCanEverAffectNavigation(false);
+        Comp->SetVisibility(false);
+        FString Ref=FString::Printf(TEXT("/Game/Archive/Meshes/SM_%s.SM_%s"),Name,Name);
+        auto* Mesh=LoadObject<UStaticMesh>(nullptr,*Ref);
+        if(!Mesh)UE_LOG(LogTemp,Error,TEXT("Missing movable insert %s"),Name);
+        Comp->SetStaticMesh(Mesh);Comp->RegisterComponent();
+        return Comp;
+    };
+    Tablet=part(TEXT("ProofTablet"));Section=part(TEXT("ProofSection"));
+    Post=part(TEXT("CasePost"));Letter=part(TEXT("Nora"));Pencil=part(TEXT("BlueStub"));
+}
+void ARainPlayer::EndReplay(bool Notes){
+    const bool Review=Play->Study.playback;
+    SetFlight(false);
+    if(!Review)return;
+    auto& Q=Play->Study;auto& S=Play->Room;
+    Q.model(S);
+    if(Notes)Q.beginSummary(S);
 }
 void ARainPlayer::BindVolume(){
     auto Sheet=[this](const FName& Key)->UMaterialInstanceDynamic*{
@@ -32,25 +57,37 @@ void ARainPlayer::BindVolume(){
         Turning->SetTextureParameterValue(TEXT("Memory"),Leaves[0]);
         Turning->SetScalarParameterValue(TEXT("Reverse"),0.f);
     }
+    Journal::Bind(this,Play->Reader);
     UE_LOG(LogTemp,Display,TEXT("RAIN_BOOK %d textures · inner pages %d / outer leaf %d"),Leaves.Num(),int(Binding!=nullptr),int(Turning!=nullptr));
 }
 bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
     auto& R=*Play;auto& S=R.Room;auto& Q=R.Study;
     if(R.Test>=0||S.target>=0)return false;
-    auto Hit=[PC](FKey key){return PC->WasInputKeyJustPressed(key);};
+    auto Hit=[PC](FKey key){return FRainInput::Hit(PC,key);};
     auto Down=[PC](FKey key){return PC->IsInputKeyDown(key);};
+    if(Q.offer&&S.survey&&Q.solved){
+        if(!Hit(EKeys::Enter)&&!Hit(EKeys::P)&&!Hit(EKeys::Escape)&&!Hit(EKeys::RightMouseButton)&&!Hit(EKeys::N)&&!Hit(EKeys::M))return true;
+        const bool Start=Hit(EKeys::P)||Hit(EKeys::Enter),Notes=Hit(EKeys::N);
+        Q.offer=false;
+        if(Interface)Interface->Mode(PC,false);
+        // The mode change consumes queued keys. The chosen action is handled below.
+        if(Start)SetFlight(true,true);
+        else if(Notes)Q.beginSummary(S);
+        return true;
+    }
     if(R.bAerial){
-        if(Hit(EKeys::Escape)||Hit(EKeys::C)||Hit(EKeys::P)||(!Q.playback&&Hit(EKeys::B)&&R.Ride.seated))SetFlight(false);
+        if(Q.playback&&Hit(EKeys::N)){EndReplay(true);return true;}
+        if(Hit(EKeys::Escape)||Hit(EKeys::C)||Hit(EKeys::P)||(!Q.playback&&Hit(EKeys::B)&&R.Ride.seated))EndReplay(false);
         else if(Hit(EKeys::SpaceBar)){
             S.hold=!S.hold;
             if(Replay)Replay->SetPaused(S.hold);
             if(TransitVoice)TransitVoice->SetPaused(S.hold);
         }else if(Q.playback){
-            for(int i=0;i<5;i++)if(Hit(Numbers[i]))R.Review.select(i);
+            for(int i=0;i<7;i++)if(Hit(Numbers[i]))R.Review.select(i);
             int tick=Hit(EKeys::Right)-Hit(EKeys::Left);
             if(tick){
-                R.Flight=FMath::Clamp(R.Flight+tick*(Down(EKeys::LeftShift)?2.f:.5f),0.f,22.96f);
-                if(Replay){Replay->Stop();Replay->Play(R.Flight);Replay->SetPaused(S.hold);}
+                R.Flight=FMath::Clamp(R.Flight+tick*(Down(EKeys::LeftShift)?2.f:.5f),0.f,RainWalk::Winding::Duration-.08f);
+                if(Replay){Replay->Stop();if(R.Flight<22.98f){Replay->Play(R.Flight);Replay->SetPaused(S.hold);}}
             }
             float dx=0,dy=0;
             if(Down(EKeys::LeftMouseButton))PC->GetInputMouseDelta(dx,dy);
@@ -71,6 +108,7 @@ bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
         return true;
     }
     if(Hit(EKeys::P)&&Q.solved){SetFlight(true,true);return true;}
+    if(S.survey&&Q.solved&&Hit(EKeys::B)){Q.beginSummary(S);return true;}
     if(Hit(EKeys::M)||Hit(EKeys::N)){
         R.bClean=R.bHelp=false;
         if(Hit(EKeys::M))Q.model(S);else Q.book(S);
@@ -84,12 +122,14 @@ bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
     }
     bool up=Hit(EKeys::MouseScrollUp),dn=Hit(EKeys::MouseScrollDown);
     for(int i=0;i<5;i++)if(Hit(Numbers[i])){
-        if(S.survey)Q.mark(S,i);else Q.change(S,i+1);
+        if(S.survey)Q.mark(S,i);else if(Q.unlocked(S,i+1)){Q.autoRead=false;Q.change(S,i+1);}
     }
     if(S.notes){
-        if(Hit(EKeys::Left)||Hit(EKeys::A)||up)Q.turnPage(S,-1);
-        if(Hit(EKeys::Right)||Hit(EKeys::D)||Hit(EKeys::E)||Hit(EKeys::LeftMouseButton)||dn)Q.turnPage(S,1);
-        if(Hit(EKeys::T)&&Q.index>0&&Q.index<4)Sound(FName(*FString::Printf(TEXT("insight%d"),Q.index-1)),.79);
+        if(Hit(EKeys::Left)||Hit(EKeys::A)||up){Q.autoRead=false;Q.turnPage(S,-1);}
+        if(Hit(EKeys::Right)||Hit(EKeys::D)||Hit(EKeys::E)||Hit(EKeys::LeftMouseButton)||dn){
+            Q.autoRead=false;Q.turnPage(S,1);
+        }
+        if(Hit(EKeys::T)||Hit(EKeys::SpaceBar))VoiceAction(Hit(EKeys::T));
     }else{
         if(Hit(EKeys::SpaceBar))Q.sightline(S);
         if(Hit(EKeys::Q))Q.step(S,-1);
@@ -144,6 +184,7 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
     FQuat roll(FVector::ForwardVector,-Q.body);
     D.Place(TEXT("SM_Maquette"),Bench,roll);
     D.Place(TEXT("SM_BlackPlate"),Bench+roll.RotateVector(FVector(0,0,Q.board)),roll);
+    if(Q.solved)Tablet->SetWorldLocationAndRotation(Bench+roll.RotateVector(FVector(0,0,Q.board)),roll);
     float up=Q.lift,arc=Q.heading+push*.113;
     float widen=FMath::Abs(FMath::Cos(Q.body)*FMath::Sin(up)*FMath::Sin(arc)+FMath::Sin(Q.body)*FMath::Cos(up));
     float vertical=FMath::Abs(FMath::Sin(Q.body));
@@ -158,7 +199,7 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
     Fov=53.1f;
     // Keep the lens upright while following the same sash around the spindle.
     // The rail spacing and window centre are those of the physical 1:16 model.
-    float peek=RainWalk::fade(Q.lean)*(1.f-attention);
+    float peek=RainWalk::fade(Q.lean);
     if(peek>.0001f){
         const FVector sash=Bench+roll.RotateVector(FVector(0.,-32.,0.));
         const FVector eye=sash+FVector(-77.,Q.aside,4.1+Q.level);
@@ -174,7 +215,7 @@ void ARainPlayer::SetFlight(bool start,bool after,bool seat){
     if(Replay){Replay->Stop();Replay->DestroyComponent();Replay=nullptr;}
     if(TransitVoice){TransitVoice->Stop();TransitVoice->DestroyComponent();TransitVoice=nullptr;}
     D.Ride.begin(false);
-    D.bAerial=start;D.Flight=0;S.hold=false;D.Review.select(0);
+    D.bAerial=start;D.Flight=0;S.hold=false;D.Review.select(0);Q.offer=false;D.bClean=false;
     CameraCut();
     D.bHelp=false;
     if(start){
@@ -200,6 +241,8 @@ void ARainPlayer::AnimateStructure(FVector& Cam,FRotator& Look,float& Fov){
     auto kind=D.Review.view(t);
     const bool passage=kind==RainWalk::Winding::Gallery;
     const bool table=kind==RainWalk::Winding::Miniature;
+    const bool cut=kind==RainWalk::Winding::Section;
+    const bool sash=kind==RainWalk::Winding::Sash;
     const bool machine=kind==RainWalk::Winding::Drive;
     const bool autoCut=D.Review.picked==0;
     auto finish=[&](){
@@ -249,15 +292,36 @@ void ARainPlayer::AnimateStructure(FVector& Cam,FRotator& Look,float& Fov){
         D.BlurFraction=autoCut?.0138f:.005f;
         return;
     }
-    if(table){
-        float drop=f(15.662,17.113);
-        double board=-11.68+23.36*drop*drop;
+    if(table||cut||sash){
+        const float board=RainWalk::Winding::board(t);
+        const FVector fixed(-6.4,-32.,0.);
+        const FVector room=Bench+roll.RotateVector(fixed);
+        const FVector pos=Bench+roll.RotateVector(FVector(0,0,board));
         D.Place(TEXT("SM_Maquette"),Bench,roll);
-        D.Place(TEXT("SM_BlackPlate"),Bench+roll.RotateVector(FVector(0,0,board)),roll);
-        const auto follow=Bench+roll.RotateVector(FVector(-7.,-32.,0.));
-        Cam=follow+FVector(-87.,-33.+67*f(15.4,17.7),20.);
-        Look=(follow-Cam).Rotation();Fov=53.;
-        if(!autoCut){
+        D.Place(TEXT("SM_BlackPlate"),pos,roll);
+        Tablet->SetWorldLocationAndRotation(pos,roll);
+        Section->SetWorldLocationAndRotation(room,roll);
+        if(cut){
+            // Remove the outer shell only for this shot. The camera keeps a
+            // world-space vertical while the rigid frame rolls under gravity.
+            bool returning=t>25.f;
+            float u=returning?f(25.36f,32.7f):f(13.6f,21.66f);
+            float travel=FMath::Sin(u*PI);
+            const FVector axis=roll.RotateVector(FVector(0,0,1));
+            FVector aim=room+axis*board*(.11+.13*travel);
+            Cam=room+FVector(-12.+17.*u,62.5-5.2*travel,returning?8.4-13.1*travel:-5.81-3.6*travel);
+            Cam=room+(Cam-room)*FMath::Max(1.f,ViewRatio()/1.83f);
+            Look=(aim-Cam).Rotation();Fov=61.4f-3.1f*travel;
+        }else if(sash){
+            // Keep the same window centre and eye height on both visits.
+            const FVector window=Bench+roll.RotateVector(FVector(0,-32,0));
+            Cam=window+FVector(-76.8,-.29,-1.55);
+            Look=(window+FVector(-7.,.35,-5.71)-Cam).Rotation();Fov=39.2;
+        }else if(autoCut){
+            float u=f(10.7,13.8);
+            Cam=Bench+FVector(-126.+46.*u,100.-38.*u,84.-29.*u);
+            Look=(FMath::Lerp(Bench,room,.4+.6*u)-Cam).Rotation();Fov=55.-14.*u;
+        }else{
             Cam=Bench+FVector(-181.,64.*FMath::Sin(.319*t),104.);
             Look=(Bench-Cam).Rotation();Fov=59.;
         }

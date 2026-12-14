@@ -14,6 +14,7 @@ struct FTheoryDesk : public TSharedFromThis<FTheoryDesk> {
     Page View=Page::Outside;
     bool Active() const{return View!=Page::Outside;}
     float Attention=0;
+    TSharedPtr<struct FEastActor> LocalActor;
     void Open(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,bool Sim=false);
     void Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,float Seconds);
     void Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Instrument& Q,
@@ -27,6 +28,8 @@ struct FTheoryDesk : public TSharedFromThis<FTheoryDesk> {
     bool SimulateText(const FString& Value,bool Commit,const RainWalk::Instrument& Q);
 #endif
     bool Assisted()const{return Last.assisted;}
+    bool HelpVisible()const{return bShowHelp;}
+    FString DraftText()const;
     bool InFlight()const{return View==Page::Reading;}
 private:
     uint32 Revision=0;
@@ -35,7 +38,14 @@ private:
     double ReadingStarted=0;
     bool bAtTable=false;
     bool bSim=false,bPending=false,bReturn=false,bSubmitted=false,bRewrite=false,bShowHelp=false,bTooLong=false;
+    // Each pair has its own notes. A turn changes the pose, never the writer.
+    struct FRecord { FString Draft,LastLine; bool Rewrite=false; };
+    FRecord Saved[32];
     FString Draft,Words,PrevLine;
+    bool bResumeTyping=false;
+    void SaveDraft();
+    void Store();
+    bool Turning(const RainWalk::Walk& S,const RainWalk::Instrument& Q)const;
     TSharedPtr<SWidget> Overlay;
     TSharedPtr<SMultiLineEditableTextBox> Edit;
     RainWalk::Inquiry::Reading Last;

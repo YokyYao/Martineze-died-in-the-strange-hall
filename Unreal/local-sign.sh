@@ -14,6 +14,16 @@ version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$settings/Inf
 test -n "$version"
 /usr/bin/grep -Fx "ProjectVersion=$version" Unreal/RainMuseum/Config/DefaultGame.ini >/dev/null
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" "$info"
+if [[ "${RAIN_ACTOR:-auto}" != 0 ]];then
+  if [[ -x agent/.venv/bin/python && -s agent/weights/model.safetensors && -s agent/voices/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit/model.safetensors && -s agent/voices/kokoro-v1.0.onnx && -s agent/voices/voices-v1.0.bin ]];then
+    agent/.venv/bin/python Unreal/embed_actor.py "$app/Contents/Resources/EastActor"
+  elif [[ "${RAIN_ACTOR:-auto}" == 1 ]];then
+    echo '本地模型不完整，无法生成带 AI 的版本。' >&2
+    exit 3
+  else
+    echo '未配置可选模型，继续打包带预录对白的基础关卡。'
+  fi
+fi
 /usr/bin/codesign --force --sign - --timestamp=none --entitlements "$settings/RainClient.entitlements" "$app"
 /usr/bin/codesign --verify --strict --deep "$app"
 printf '本地试玩签名已核验 · %s\n' "$version"

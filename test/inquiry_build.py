@@ -8,7 +8,7 @@ def audit(folder):
     for first,count in [(157,12),(169,6)]:
         entry=(folder/f'Check-{first}.txt').read_text().split()
         info=dict(zip(entry[::2],entry[1::2]))
-        for k,expected in dict(view=first,frames=count,notebook=6,actor=1,carriage=1,beds=3,meshes=81,nanite=59,sounds=101).items():
+        for k,expected in dict(view=first,frames=count,notebook=10,actor=1,carriage=1,beds=3,meshes=81,nanite=59,sounds=101).items():
             assert int(info[k])==expected,info
         if first==157:
             assert abs(float(info['tower'])-3.614)<.025,info

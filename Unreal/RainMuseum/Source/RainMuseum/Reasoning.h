@@ -228,7 +228,7 @@ struct Meaning {
     }
 };
 
-// An exchange belongs to one exact model pose and evidence pair. Corrections
+// An exchange belongs to one evidence pair. The pose is checked again at rest. Corrections
 // replace just the affected claims. A fresh objection always revokes review.
 struct Exchange {
     unsigned known=0, contrary=0, focus=0, recent=0, touched=0;

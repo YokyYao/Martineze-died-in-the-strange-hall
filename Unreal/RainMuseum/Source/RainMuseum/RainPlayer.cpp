@@ -1,6 +1,20 @@
 #include "RainPlayer.h"
 #include "RainWitness.h"
 #include "RainInterview.h"
+#include "RainInput.h"
+#include "EastActor.h"
+#include "Fieldbook.h"
+#include "Sound/SoundWaveProcedural.h"
+#include "Misc/Compression.h"
+#include "Engine/Texture2D.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Misc/ScopeExit.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
+#include "GenericPlatform/ICursor.h"
 #include "RoomMotion.h"
 #include "StudyRig.h"
 #include "TheoryDesk.h"
@@ -21,6 +35,9 @@
 #include "Arrival.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Texture2D.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Components/AudioComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -55,13 +72,13 @@ namespace Archive {
         return FRotator(FMath::RadiansToDegrees(Pitch),-FMath::RadiansToDegrees(Yaw),-FMath::RadiansToDegrees(Bank)).Quaternion();
     }
     const FVector Evidence[]={
-        Site(.827,2,3.32),Site(1.94,2.049,-.091),Site(-5,.087,-1.675),Site(-5.125,1.276,3.612),Site(-4.721,1.37945,-5.958)
+        Site(.827,2,3.32),Site(1.94,2.049,-.091),Site(-5,.087,-1.675),Site(-5.125,1.276,3.612),Site(-4.721,1.37945,-5.958),Site(-3.387,.321,-2.11)
     };
     const FVector Camera[]={
         Site(.043,1.813,3.87),Site(-.335,1.917,.123),Site(-5.01,.592,-2.244),Site(-5.09,1.554,3.009),Site(-4.781,1.763,-5.232)
     };
     const TCHAR* Actions[]={TEXT("推开大门"),TEXT("打开书房门"),TEXT("打开书房门"),TEXT("打开书房门"),TEXT("打开书房门"),
-        TEXT("察看把手"),TEXT("观察表盘"),TEXT("蹲下查看"),TEXT("捡起纸页"),TEXT("拿起纸页")};
+        TEXT("察看把手"),TEXT("观察表盘"),TEXT("蹲下查看"),TEXT("捡起纸页"),TEXT("拿起纸页"),TEXT("翻找杂物箱")};
     const TCHAR* StudyGrips[]={TEXT("Handle0"),TEXT("Handle1"),TEXT("Handle2"),TEXT("Handle3")};
     struct FEcho {float Time; const TCHAR* Zh; const TCHAR* En;};
     const FEcho Memory[3][3]={
@@ -88,6 +105,7 @@ struct FRainRuntime
     RainWalk::Transit Ride;
     bool bSaloon=false,bCrossing=false,bNightPass=false;
     RainWalk::Options Prefs;
+    Journal::FReader Reader;
     float ThoughtTail=0,FocusPlane=0,BlurFraction=0;
     RainWalk::Instrument Study;
     TSharedPtr<FTheoryDesk> Desk=MakeShared<FTheoryDesk>();
@@ -140,7 +158,11 @@ struct FRainRuntime
     int Measure=-1,VisitStart=0,VisitEnd=2040;
     double LastSample=0.;
     TArray<double> Timing;
-    bool bValidation=false;
+    bool bValidation=false,bKeyVisit=false;
+    int KeyAge=0,KeyStep=0,KeyDelay=9,LostFocus=0;
+    float AtPause=0;
+    double WaitStart=0;
+    bool ActorCheckFinished=false,ActorCheckValid=false;
     int GoodMeshes=0,SoundCount=0;
     float ReceivedSeconds=0,AskSeconds=0;
     void saveCheck(const TCHAR* Key,const FString& Note)const{
@@ -150,7 +172,7 @@ struct FRainRuntime
         FFileHelper::SaveStringToFile(Note,*(dir/FString(Key)),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     }
     int VisitFrame=-63,LastLine=-1;
-    int Mark()const{return Test==169?Step+169:Test==157?Step+157:Test==131?Step+131:Test==151?Step+151:Test==101?Step+101:Test==121?Step+121:Test==89?Step+84:Test==90?Step+76:Test==91?Step+66:Test==92?Step+59:Test==93?Step+49:Test==94?Step+40:Test==95?Step+35:Test==96?Step+28:Test==97?Step+1:Test==98?Step+19:Test==99?Step+11:Test?Test:Step+1;}
+    int Mark()const{return Test==202?Step+202:Test==187?Step+187:Test==175?Step+175:Test==169?Step+169:Test==157?Step+157:Test==131?Step+131:Test==151?Step+151:Test==101?Step+101:Test==121?Step+121:Test==89?Step+84:Test==90?Step+76:Test==91?Step+66:Test==92?Step+59:Test==93?Step+49:Test==94?Step+40:Test==95?Step+35:Test==96?Step+28:Test==97?Step+1:Test==98?Step+19:Test==99?Step+11:Test?Test:Step+1;}
     AStaticMeshActor* Get(FName Name) const{
         if (auto A=Actors.Find(Name))return A->Get();
         return nullptr;
@@ -170,8 +192,12 @@ struct FRainRuntime
 using namespace Archive;
 #include "Lever.inl"
 #include "Transit.inl"
+#include "Fieldbook.inl"
+#include "Review.inl"
+#include "SearchCase.inl"
 #include "Workbench.inl"
 #include "Controls.inl"
+#include "KeyVisit.inl"
 ARainMode::ARainMode(){
     DefaultPawnClass=ARainPlayer::StaticClass();
     HUDClass=ARainHUD::StaticClass();
@@ -226,6 +252,7 @@ ARainPlayer::ARainPlayer(){
 }
 void ARainPlayer::BeginPlay(){
     Super::BeginPlay();Play=new FRainRuntime;
+    Play->Desk->LocalActor=LocalActor=MakeShared<FEastActor>();
     int clusterCount=0;
     for(TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It){
         auto A=*It;
@@ -235,7 +262,7 @@ void ARainPlayer::BeginPlay(){
         if(auto Proxy=A->GetStaticMeshComponent()->GetSceneProxy())if(Proxy->IsNaniteMesh())++clusterCount;
     }
     UE_LOG(LogTemp,Display,TEXT("RAIN_SURFACES %d virtualized meshes"),clusterCount);
-    FitGloves();
+    FitGloves();InstallInserts();
     for(TActorIterator<APointLight> It(GetWorld());It;++It){
         auto lamp=*It;
         if(lamp->Tags.Num()==0||lamp->GetActorLocation().Z < -840.)continue;
@@ -270,11 +297,12 @@ void ARainPlayer::BeginPlay(){
     }
     Play->Ride.available=Play->Get(TEXT("SM_CabinSaloon"))&&Play->Get(TEXT("SM_CabinGlassFilm"));
     Play->bValidation=FParse::Param(FCommandLine::Get(),TEXT("RainVerify"));
+    Play->bKeyVisit=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainInputTest"));
 #if UE_BUILD_SHIPPING
     // A retail test run can only write the game's own proof and timing files below Saved.
     if(Play->bValidation){
         FParse::Value(FCommandLine::Get(),TEXT("RainInspect="),Play->Test);
-        Play->Test=FMath::Clamp(Play->Test,-1,174);
+        Play->Test=FMath::Clamp(Play->Test,-1,215);
         Play->ShotDir=FPaths::ProjectSavedDir()/TEXT("Screenshots");
         IFileManager::Get().MakeDirectory(*Play->ShotDir,true);
         if(FParse::Value(FCommandLine::Get(),TEXT("RainMeasure="),Play->Measure)){
@@ -372,6 +400,11 @@ void ARainPlayer::BeginPlay(){
         // Environmental distance and the door state are applied in StepAt.
         HeelFalloff->Attenuation.bAttenuate=false;
     }
+    if(Play->Shot<0&&!Play->bVisit&&FSlateApplication::IsInitialized()){
+        Interface=MakeShared<FRainInput>();
+        FSlateApplication::Get().RegisterInputPreProcessor(Interface,0);
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("RainLocalAI")))LocalAI(true);
     Play->SoundCount=Cues.Num()+(Interview?Interview->Cues.Num():0);
     BindVolume();
     if(Play->bCrossing)SetFlight(true,false,true);
@@ -383,6 +416,11 @@ void ARainPlayer::EndPlay(const EEndPlayReason::Type Reason){
     if(Play&&Play->ReviewHandle.IsValid())UGameViewportClient::OnScreenshotCaptured().Remove(Play->ReviewHandle);
     if(Play&&Play->Desk)Play->Desk->Exit(nullptr);
     if(Interview)Interview->Leave();
+    if(Interface&&FSlateApplication::IsInitialized())FSlateApplication::Get().UnregisterInputPreProcessor(Interface);
+    Interface.Reset();
+    if(Play)StopEntry();
+    if(LocalActor)LocalActor->Enable(false);
+    LocalActor.Reset();
     if(Replay)Replay->Stop();
     if(IsValid(TransitVoice))TransitVoice->Stop();
     for(auto Track:Atmos)if(IsValid(Track))Track->Stop();
@@ -471,8 +509,16 @@ bool ARainPlayer::CanSpeak()const{
 void ARainPlayer::Tick(float DeltaSeconds){
     Super::Tick(DeltaSeconds);
     if(!Play)return;
+    ON_SCOPE_EXIT {
+        if(Interface)Interface->EndFrame();
+    };
+    if(Play->bKeyVisit)KeyboardVisit();
+    if(LocalActor){
+        LocalActor->Tick();
+        Play->Prefs.actor=LocalActor->Enabled();
+    }
     auto& S=Play->Room;
-    float dt=FMath::Min(DeltaSeconds,.075f);
+    float dt=Play->bKeyVisit?1.f/30.f:FMath::Min(DeltaSeconds,.075f);
     if(Play->bVisit){
         auto& D=*Play;
         dt=1.f/30.f;
@@ -538,6 +584,8 @@ void ARainPlayer::Tick(float DeltaSeconds){
     if(Interview)Interview->Advance(dt);
     const bool inDesk=Play->Desk->Active();
     Play->Desk->Update(Cast<APlayerController>(Controller),S,Play->Study,dt);
+    if(Play->Study.offer&&S.survey&&Interface&&!Interface->Visible)
+        Interface->Mode(Cast<APlayerController>(Controller),true,nullptr,true);
 #if !UE_BUILD_SHIPPING
     if(Play->bPortrait||Play->bInquiryVisit)RecordLine(*Play,Interview);
 #endif
@@ -572,6 +620,7 @@ void ARainPlayer::Tick(float DeltaSeconds){
             S.left=Down(EKeys::Left);S.right=Down(EKeys::Right);S.up=Down(EKeys::Up);S.down=Down(EKeys::Down);
             S.inspect=Down(EKeys::Z)||Down(EKeys::RightMouseButton);S.fast=Down(EKeys::LeftShift);
             if(Hit(EKeys::G))S.point();
+            if(S.reading>=3&&(Hit(EKeys::T)||Hit(EKeys::SpaceBar)))VoiceAction(Hit(EKeys::T));
             if(Hit(EKeys::T)&&S.reading>=0&&S.reading<3)Sound(FName(*FString::Printf(TEXT("insight%d"),S.reading)),.79f);
             bool act=Hit(EKeys::E)||Hit(EKeys::LeftMouseButton);
             if(CanSpeak()&&(Hit(EKeys::T)||(act&&S.interaction()<0))){
@@ -583,8 +632,16 @@ void ARainPlayer::Tick(float DeltaSeconds){
     }
     if(Play->bAerial){
         if(Play->bCrossing)Play->Flight=FMath::Max(0.f,Play->VisitFrame/30.f);
-        else if(!S.hold)Play->Flight+=dt;
-        if(Play->Flight>(Play->Study.playback?23.f:Play->Ride.memory?RainWalk::Transit::Duration:16.44f))SetFlight(false);
+        else if(!S.hold){
+            const float last=Play->Flight;Play->Flight+=dt;
+            if(Play->Study.playback){
+                for(float In:{14.92f,28.69f})if(last<In&&Play->Flight>=In)Sound(TEXT("door"),.162f,.735f);
+                for(float At:{RainWalk::Winding::FirstImpact,RainWalk::Winding::SecondImpact})
+                    if(last<At&&Play->Flight>=At)Sound(TEXT("stop"),.69f,.641f);
+            }
+        }
+        if(Play->Flight>(Play->Study.playback?RainWalk::Winding::Duration:Play->Ride.memory?RainWalk::Transit::Duration:16.44f))
+            EndReplay(Play->Study.playback);
         if(Play->Ride.memory)TransitAudio();
     }else {
         float oldX=S.x,oldZ=S.z;
@@ -626,9 +683,9 @@ void ARainPlayer::Tick(float DeltaSeconds){
     if(S.paperSound){Sound(TEXT("paper"),.44f);S.paperSound=false;}
     if(S.thought>=0){Sound(FName(*FString::Printf(TEXT("insight%d"),S.thought)),.79f);S.thought=-1;}
     Threshold(dt,false);
-    CheckShot();UpdateSet();
+    CheckShot();ReadEntry(dt);UpdateSet();
     if(Play->ThoughtTail>0)Play->ThoughtTail=(S.withdrawing||(!S.notes&&S.target<0))?0.f:Play->ThoughtTail-dt;
-    bool voice=(Interview&&(Interview->Line>=0||Interview->State==URainInterview::EBeat::Answer||Interview->State==URainInterview::EBeat::OwnLine))||Play->ThoughtTail>0||Play->Ride.lastLine>=0||Play->Arrival.active();
+    bool voice=(Interview&&(Interview->Line>=0||Interview->State==URainInterview::EBeat::Answer||Interview->State==URainInterview::EBeat::OwnLine))||Play->ThoughtTail>0||Play->Reader.Playing||Play->Ride.lastLine>=0||Play->Arrival.active();
     auto& water=Play->Coast;
     water.advance(S,dt,Play->bAerial,Play->Study.playback,voice,Play->Ride.seated);
     for(int i=0;i<Atmos.Num();i++)if(IsValid(Atmos[i]))Atmos[i]->SetVolumeMultiplier(water.track[i]*.1f*Play->Prefs.coast);
@@ -672,6 +729,12 @@ void ARainPlayer::UpdateSet(){
     double wet=FMath::Fmod(1431.*D.Clock,8900.);
     D.Place(TEXT("SM_Rain"),FVector(0.,-.173*wet,-wet));
     D.Place(TEXT("RainLoop"),FVector(0.,-.173*(wet-8900.),8900.-wet));
+    const bool Cutout=D.Study.playback&&D.Review.view(D.Flight)==RainWalk::Winding::Section;
+    Section->SetVisibility(Cutout);
+    Tablet->SetVisibility(D.Study.solved&&(D.Study.playback||S.survey));
+    D.Visible(TEXT("SM_Maquette"),!Cutout);
+    D.Visible(TEXT("SM_Atelier"),!Cutout);
+    D.Visible(TEXT("SM_BlackPlate"),!D.Study.solved);
     D.Visible(TEXT("SM_Porch"),!D.bAerial);
     D.Visible(TEXT("SM_GiantExterior"),D.bAerial);
     D.Visible(TEXT("SM_Investigation"),!D.bAerial);
@@ -690,6 +753,7 @@ void ARainPlayer::UpdateSet(){
     FRotator gaze(FMath::RadiansToDegrees(S.pitch),FMath::RadiansToDegrees(S.yaw),FMath::RadiansToDegrees(S.bank));
     float fov=90.-44.*RainWalk::fade(S.focus);
     PushLever(cam,gaze,fov);
+    SearchCase(cam,gaze,fov);
     if(S.survey||S.notes)DisplayVolume(cam,gaze,fov);
     else if(D.bAerial&&D.Study.playback)AnimateStructure(cam,gaze,fov);
     else if(D.bAerial){
@@ -706,7 +770,7 @@ void ARainPlayer::UpdateSet(){
         at=FMath::Lerp(at,Site(48.,-52.81+1.071*t,69.-6.27*t),pan);
         gaze=(at-cam).Rotation();gaze.Roll=1.46*FMath::Sin(t*.452)-4.37*start*FMath::Sin(t*.943);
         fov=68.f+11.f*a-6.f*b+5.81f*pan;
-    }else if(S.target>=0){
+    }else if(S.target>=0&&S.target<RainWalk::Walk::Caddy){
         int j=S.target;
         bool bPaper=j>=3;
         float t=S.approach,u=S.withdrawing?RainWalk::fade(S.back):0;
@@ -943,6 +1007,18 @@ void ARainPlayer::CheckShot(){
             if(Shot==159)Interview->Present(1);
             if(Shot==160)Interview->ShowRecords(true);
         }
+        if(Shot>=175&&Shot<=186){
+            auto& Q=R.Study;
+            StopEntry();R.bClean=false;S.seen=Q.lastSeen=31;
+            Q.solved=Q.afterword=Q.keepsake=true;
+            if(Shot<185){
+                S.notes=true;Q.index=Q.previous=(Shot-175);Q.entered=2;
+                Q.autoRead=Q.index>=6&&Q.index<=8;
+            }else{
+                S.reading=S.target=Shot==185?3:4;S.approach=1;S.x=-5;
+                S.z=Shot==185?2.71f:-5.114f;S.yaw=Shot==185?PI:.12f;
+            }
+        }
         if(Shot>=169&&Shot<=174){
             auto& Q=R.Study;
             R.bClean=false;S.seen=Q.lastSeen=7;Q.model(S);Q.entered=2;
@@ -982,6 +1058,25 @@ void ARainPlayer::CheckShot(){
             }else {Q.solved=true;SetFlight(true,true);}
             Q.entered=1.5;
         }
+    }
+    if(Shot>=202&&Shot<=215){
+        R.bClean=false;
+        S.door[2].t=1;S.door[2].opening=true;
+        S.x=-4.201;S.z=-2.661;S.yaw=2.063;S.pitch=-.974f;
+        S.seen=R.Study.lastSeen=3;
+        if(Shot==202){
+            if(S.interaction()!=10)UE_LOG(LogTemp,Error,TEXT("RAIN_CADDY not reachable"));
+        }else{
+            constexpr float Reach[]={.177,.301,.399,.454,.544,.612,.714,.778,.831,.932,1,1,1};
+            S.searchAgain=Shot==215;S.target=RainWalk::Walk::Caddy;S.approach=Reach[Shot-203];
+            if(Shot>=213){S.collectedLetter=true;S.reading=S.target;}
+            if(Shot==214){S.withdrawing=true;S.reading=-1;S.back=.347f;}
+        }
+    }
+    if(Shot>=187&&Shot<=201){
+        R.bClean=false;
+        constexpr float Key[]={1.12f,7.15f,9.346f,12.85f,14.16f,15.63f,17.84f,19.117f,20.88f,23.73f,26.12f,28.631f,30.423f,32.124f,34.16f};
+        R.bAerial=R.Study.solved=R.Study.playback=true;R.Flight=Key[Shot-187];R.Review.select(0);
     }
     if(Shot==7||Shot==8){R.bAerial=true;R.Flight=Shot==7?5.77f:14.56f;}
     if(Shot>=60&&Shot<=65&&Interview){
@@ -1059,6 +1154,8 @@ void ARainPlayer::CheckShot(){
     if(Shot>=25&&Shot<=27){R.bAerial=R.Study.playback=true;R.Flight=Shot==25?13.71f:Shot==26?9.424f:16.24f;}
     if(Shot==6||Shot==9||Shot==10){S.approach=1;S.reading=S.target;}
     int FrameCount=(R.Step==0?90:37);
+    if(Shot>=175&&Shot<=186&&R.Reader.Current>=0&&R.Frames==FrameCount-10)
+        R.Reader.Time=(Shot==181?.328f:Shot==182?.721f:Shot>=183?.928f:.33f)*Journal::Pages[R.Reader.Current].Duration;
     if(Shot==159&&Interview){
         using Beat=URainInterview::EBeat;
         if(Interview->State==Beat::OwnLine&&R.Frames>5)Interview->Time=Interview->Length+.37f;
@@ -1098,7 +1195,7 @@ void ARainPlayer::CheckShot(){
     }
     if(R.Frames>FrameCount+2&&!FScreenshotRequest::IsScreenshotRequested()){
         ++R.Step; R.Frames=0;
-        if(R.Test==169?R.Step>=6:R.Test==157?R.Step>=12:R.Test==131?R.Step>=18:R.Test==151?R.Step>=6:R.Test==101?R.Step>=18:R.Test==121?R.Step>=6:R.Test==89?R.Step>=5:R.Test==90?R.Step>=8:R.Test==91?R.Step>=10:R.Test==92?R.Step>=7:R.Test==93?R.Step>=10:R.Test==94?R.Step>=9:R.Test==95?R.Step>=5:R.Test==96?R.Step>=7:R.Test==97?R.Step>=27:R.Test==98?R.Step>=9:(R.Test==99)?R.Step>=6:(R.Test||R.Step>=10)){
+        if(R.Test==202?R.Step>=14:R.Test==187?R.Step>=15:R.Test==175?R.Step>=12:R.Test==169?R.Step>=6:R.Test==157?R.Step>=12:R.Test==131?R.Step>=18:R.Test==151?R.Step>=6:R.Test==101?R.Step>=18:R.Test==121?R.Step>=6:R.Test==89?R.Step>=5:R.Test==90?R.Step>=8:R.Test==91?R.Step>=10:R.Test==92?R.Step>=7:R.Test==93?R.Step>=10:R.Test==94?R.Step>=9:R.Test==95?R.Step>=5:R.Test==96?R.Step>=7:R.Test==97?R.Step>=27:R.Test==98?R.Step>=9:(R.Test==99)?R.Step>=6:(R.Test||R.Step>=10)){
             UE_LOG(LogTemp,Display,TEXT("RAIN_VALIDATION COMPLETE · %d images"),R.SavedFrames);
             R.saveCheck(*FString::Printf(TEXT("Check-%d.txt"),R.Test),
                 FString::Printf(TEXT("view %d frames %d meshes %d nanite %d sounds %d beds %d actor %d notebook %d carriage %d livevoice %.3f tower %.3f"),
@@ -1112,12 +1209,16 @@ void ARainHUD::DrawHUD(){
     if(!PlayerOwner||!Canvas)return;
     auto Player=Cast<ARainPlayer>(PlayerOwner->GetPawn());
     if(!Player||!Player->Play)return;
+    if(Player->Interface)Player->Interface->ClearTargets();
+    ON_SCOPE_EXIT {
+        if(Player->Interface&&Canvas)Player->Interface->Pointer(this,Canvas->SizeX,Canvas->SizeY);
+    };
     if(Player->Play->Bridge.Shade>.001f){
         DrawRect(FLinearColor(.001f,.002f,.003f,Player->Play->Bridge.Shade),0,0,Canvas->SizeX,Canvas->SizeY);
         return;
     }
     if(Player->Play->bClean||Player->Play->Bridge.Time<.824f)return;
-    if(Player->Play->bAerial&&!Player->Play->bHelp&&!Player->Play->Ride.memory)return;
+    if(Player->Play->bAerial&&!Player->Play->bHelp&&!Player->Play->Ride.memory&&!Player->Play->Study.playback)return;
     if(Player->Play->Prefs.open){DrawSettings(Player,Canvas->SizeX,Canvas->SizeY);return;}
     const auto& S=Player->Play->Room;
     FLinearColor cream(.93,.86,.69,.941),brass(.94,.62,.27,.921),night(.008,.014,.021,.591);
@@ -1135,6 +1236,7 @@ void ARainHUD::DrawHUD(){
     };
     if(Player->Play->bAerial){
         auto& d=*Player->Play;
+        if(d.Study.playback)ReviewText(Player,W,H);
         int k=d.Ride.memory?d.Ride.line(d.Flight):-1;
         if(k>=0){
             const auto& text=URainInterview::Take(k);
@@ -1152,7 +1254,7 @@ void ARainHUD::DrawHUD(){
         }
         if(!d.bHelp)return;
         DrawRect(FLinearColor(.002,.008,.017,.81),0,H-98*sc,W,98*sc);
-        FString choice=d.Study.playback?TEXT("1   自动      2   馆外      3   机房      4   长廊      5   复原台"):TEXT("1    海岸环绕       2    昨夜的缆车");
+        FString choice=d.Study.playback?TEXT("1   自动      2   馆外      3   机房      4   长廊      5   复原台      6   剖面      7   窗外"):TEXT("1    海岸环绕       2    昨夜的缆车");
         label(choice,W*.5f,H-71*sc,1.184f,brass,true);
         FString guide=d.Study.playback?TEXT("空格   暂停      ← →   前后半秒      拖动   环视      滚轮   拉近      右键   还原      H   隐藏      Esc   返回"):TEXT("空格   暂停      左键拖动   环顾车厢      滚轮   拉近      右键   还原      H   隐藏      Esc   返回");
         label(guide,W*.5f,H-35*sc,1.008f,cream,true);return;
@@ -1163,15 +1265,20 @@ void ARainHUD::DrawHUD(){
             label(line,W*.5f,H-y*sc,sz,c,true);
         };
         if(S.notes){
-            DrawRect(night,0,H-62*sc,W,62*sc);
-            control(TEXT("←   →    翻页        1 – 5    查看记录        N    合上手记        M    复原台"),45,1.10f,cream);
-            if(Q.index>0&&Q.index<4)label(TEXT("T    回想"),47*sc,H-44*sc,1.03f,brass);
+            const auto& read=Player->Play->Reader;
+            float k=FMath::Min(W/1440.f,H/810.f);
+            DrawRect(night,0,H-56*k,W,56*k);
+            FString guide=read.Paused?TEXT("空格   继续"):read.Playing?TEXT("空格   暂停"):TEXT("空格   朗读");
+            guide=TEXT("←   →    翻页        ")+guide+TEXT("        T   重听        N   合上手记        M   复原台");
+            label(guide,W*.5f,H-40*k,1.02f*k/sc,cream,true);
+            Caption(Player,W,H);
             return;
         }
         if(Player->Play->Desk->Active()){
             Player->Play->Desk->Draw(this,S,Q,Player->Interview,W,H);
             return;
         }
+        if(Q.offer&&Q.solved){InviteReplay(Player,W,H);return;}
         auto count=S.count();
         label(TEXT("东 岛     /     复 原 台"),42*sc,31*sc,1.29,brass);
         label(FString::Printf(TEXT("巨人馆      1 : 16      ·      %d°"),Q.dial(S)*90),42*sc,65*sc,1.06,cream);
@@ -1195,7 +1302,7 @@ void ARainHUD::DrawHUD(){
             if(Q.feedback==Result::Evidence)thought=TEXT("这两份记录还无法解释窗前所见。换一页，或再到现场看看。");
             if(Q.feedback==Result::Inconsistent)thought=TEXT("再摆一次，看看模型是否符合你刚才的解释。");
             if(Q.feedback==Result::Review)thought=TEXT("陈述待确认。     E    核对笔录");
-            if(Q.feedback==Result::Proven||Q.solved)thought=TEXT("东岛的复原已经确认。     P    回看当夜");
+            if(Q.feedback==Result::Proven||Q.solved)thought=TEXT("复原已确认。      P    回看当夜        B    翻开复盘手记");
             control(thought,134,1.28,Q.feedback==Result::Proven?brass:cream);
             for(int i=0;i<5;i++){
                 bool chosen=(Q.picked&(1<<i))!=0;
@@ -1247,7 +1354,13 @@ void ARainHUD::DrawHUD(){
                 }else label(en,x,y+39*sc,1.119,brass);
             }
         }
-        if(S.reading>=0)label(S.reading<3?TEXT("E    继续调查        T    再听一次"):TEXT("E    收进手记"),W*.5,H-62*sc,1.17,brass,true);
+        if(S.reading==RainWalk::Walk::Caddy){
+            Caption(Player,W,H);
+            label(S.searchAgain?TEXT("E   起身      T   重听"):TEXT("E   翻开日记      T   重听      Esc   收进手记"),W*.5,H-39*sc,1.081,brass,true);
+        }else if(S.reading>=3){
+            Caption(Player,W,H);
+            label(Player->Play->Reader.Paused?TEXT("空格   继续      T   重听      E   收进手记"):TEXT("空格   朗读 / 暂停      T   重听      E   收进手记"),W*.5,H-41*sc,1.035,brass,true);
+        }else if(S.reading>=0)label(TEXT("E    继续调查        T    再听一次"),W*.5,H-62*sc,1.17,brass,true);
         return;
     }
     if(S.grasping()&&!Player->Play->Arrival.active())return;
@@ -1315,7 +1428,7 @@ void ARainHUD::DrawHUD(){
     };
     if(Player->CanSpeak()&&Player->Guest)
         prompt(Player->Guest->LookAt()-FVector(0,0,31),TEXT("T"),TEXT("与恋人交谈"),true);
-    if(item>=0&&item<10){
+    if(item>=0&&item<=10){
         FVector anchor=item==0?Site(.244,2,4.263):
                        item<5?Site(RainWalk::rooms[item-1]+.444,1.294,-4.222):Evidence[item-5];
         if(item==5&&FMath::Sin(S.yaw)<0)anchor.Y*=-1;

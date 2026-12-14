@@ -1,5 +1,6 @@
 #include "TheoryDesk.h"
 #include "RainPlayer.h"
+#include "RainInput.h"
 #include "RainInterview.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -10,15 +11,10 @@
 #include "Widgets/Input/SMultiLineEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Styling/CoreStyle.h"
-#include "Interfaces/IHttpRequest.h"
-#include "Interfaces/IHttpResponse.h"
+#include "EastActor.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
-namespace EastInterview {
-    TSharedRef<IHttpRequest,ESPMode::ThreadSafe> Post(const TCHAR* Path,TSharedRef<FJsonObject> Object);
-    bool Good(const FHttpResponsePtr& R,bool OK);
-}
 namespace Ledger {
 using namespace RainWalk::Inquiry;
 const TCHAR* Cards[]={TEXT("大门把手"),TEXT("门厅表盘"),TEXT("书房地板"),TEXT("检查报告"),TEXT("航行记录")};
@@ -45,19 +41,33 @@ FString Retell(int pair,unsigned bits){
     return FString::Join(rows,TEXT("  ·  "));
 }
 }
+bool FTheoryDesk::Turning(const RainWalk::Walk& S,const RainWalk::Instrument& Q)const{
+    return Q.prepared(S)==RainWalk::Instrument::Check::Busy;
+}
+FString FTheoryDesk::DraftText()const{
+    return View==Page::Writing&&Edit?Edit->GetText().ToString():Draft;
+}
+void FTheoryDesk::SaveDraft(){
+    if(View==Page::Writing&&Edit)Draft=Edit->GetText().ToString();
+    else if(View==Page::Reading)Draft=Words;
+}
+void FTheoryDesk::Store(){
+    SaveDraft();
+    if(Selection>0&&Selection<32)Saved[Selection]={Draft,PrevLine,bRewrite};
+}
 void FTheoryDesk::ClearEditor(APlayerController* PC){
     View=Page::Notes;
     if(Overlay&&GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
     Edit.Reset();Overlay.Reset();bSubmitted=bReturn=false;
-    if(!bSim&&IsValid(PC)){
-        PC->bShowMouseCursor=false;PC->SetInputMode(FInputModeGameOnly());
-        if(FSlateApplication::IsInitialized())FSlateApplication::Get().SetAllUserFocusToGameViewport();
-    }
+    if(!bSim)if(auto UI=FRainInput::For(PC))UI->Mode(PC,true);
     Guard=.145f;
 }
 void FTheoryDesk::Exit(APlayerController* PC){
     ++Sequence;
+    if(Active())Store();
     if(View==Page::Writing)ClearEditor(PC);
+    if(!bSim&&Active())if(auto UI=FRainInput::For(PC))UI->Mode(PC,false);
+    bResumeTyping=false;
     View=Page::Outside;bPending=bSubmitted=bReturn=bShowHelp=false;
     bTooLong=false;Guard=.116f;
 }
@@ -66,16 +76,20 @@ void FTheoryDesk::Open(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrum
         Q.feedback=Q.prepared(S);Q.soundTick=true;return;
     }
     if(Active())Exit(PC);
-    if(Revision!=Q.revision||Selection!=Q.picked||Orientation!=Q.dial(S)){
-        Draft.Reset();PrevLine.Reset();Last={};
-    }
+    if(Selection!=Q.picked){Last={};}
+    const auto& Record=Saved[Q.picked];
+    Draft=Record.Draft;PrevLine=Record.LastLine;bRewrite=Record.Rewrite;
+    if(!Sim)if(auto UI=FRainInput::For(PC))UI->Mode(PC,true,nullptr,true);
     bSim=Sim;Revision=Q.revision;Selection=Q.picked;Orientation=Q.dial(S);
-    View=Page::Notes;Guard=.135f;SecondsIn=0;bRewrite=false;bShowHelp=false;bTooLong=false;
+    View=Page::Notes;Guard=.135f;SecondsIn=0;bShowHelp=false;bTooLong=false;
     ClueDepth=0;Q.soundTick=S.paperSound=true;S.stop();
 }
 void FTheoryDesk::Type(APlayerController* PC,bool Rewrite,const FString& Prefill){
     if(!GEngine||!GEngine->GameViewport||!FSlateApplication::IsInitialized()||Overlay||View!=Page::Notes)return;
-    bReturn=bSubmitted=bShowHelp=bTooLong=false;bRewrite=Rewrite;Words.Reset();
+    bReturn=bSubmitted=bTooLong=false;
+    if(Rewrite)Draft=PrevLine;
+    bRewrite=Rewrite||(bRewrite&&!Draft.IsEmpty());
+    Words.Reset();
     View=Page::Writing;
     TWeakPtr<FTheoryDesk> Weak=AsShared();
     FVector2D Size(1440,810);GEngine->GameViewport->GetViewportSize(Size);
@@ -87,7 +101,7 @@ void FTheoryDesk::Type(APlayerController* PC,bool Rewrite,const FString& Prefill
         SNew(SBox).WidthOverride(524*K).HeightOverride(143*K)
         [
             SAssignNew(Edit,SMultiLineEditableTextBox)
-              .Text(FText::FromString(!Prefill.IsEmpty()?Prefill:Rewrite?PrevLine:Draft))
+              .Text(FText::FromString(!Prefill.IsEmpty()?Prefill:Draft))
               .HintText(FText::FromString(TEXT("我选这两份手记，是因为……")))
               .Font(FCoreStyle::GetDefaultFontStyle("Regular",FMath::Clamp(FMath::RoundToInt(K*15.6f),12,32)))
               .Padding(FMargin(14*K,12*K)).AllowContextMenu(false)
@@ -111,11 +125,7 @@ void FTheoryDesk::Type(APlayerController* PC,bool Rewrite,const FString& Prefill
         ]
     ];
     GEngine->GameViewport->AddViewportWidgetContent(Overlay.ToSharedRef(),73);
-    if(!bSim&&IsValid(PC)){
-        PC->bShowMouseCursor=true;
-        PC->SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(Edit).SetHideCursorDuringCapture(false).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
-        FSlateApplication::Get().SetKeyboardFocus(Edit,EFocusCause::SetDirectly);
-    }
+    if(!bSim)if(auto UI=FRainInput::For(PC))UI->Mode(PC,true,Edit);
 }
 void FTheoryDesk::Reply(int ActiveTurn,RainWalk::Inquiry::Reading Reading){
     if(Sequence==ActiveTurn&&View==Page::Reading&&!bPending){Last=Reading;bPending=true;}
@@ -124,28 +134,26 @@ void FTheoryDesk::Speak(const FString& Statement,const RainWalk::Instrument& Q,b
     if(Statement.TrimStartAndEnd().IsEmpty()||Statement.Len()>340||View!=Page::Notes)return;
     ReadingStarted=FPlatformTime::Seconds();Words=Statement;SecondsIn=0;Last={};bPending=false;bShowHelp=false;
     const int ActiveTurn=++Sequence;View=Page::Reading;
-    if(Offline){Reply(ActiveTurn,{});return;}
+    if(Offline||!LocalActor||!LocalActor->Enabled()){Reply(ActiveTurn,{});return;}
     auto Object=MakeShared<FJsonObject>();
     Object->SetStringField(TEXT("statement"),Words);
     Object->SetNumberField(TEXT("focus"),bRewrite?0:Q.argument.focus);
-    auto Req=EastInterview::Post(TEXT("/reason"),Object);
-    Req->SetTimeout(11.0f);
     const TWeakPtr<FTheoryDesk> Weak=AsShared();
-    Req->OnProcessRequestComplete().BindLambda([Weak,ActiveTurn](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+    auto OnReading=[Weak,ActiveTurn](const FEastReply& R){
         auto P=Weak.Pin();
         if(!P||P->Sequence!=ActiveTurn||P->View!=Page::Reading)return;
         RainWalk::Inquiry::Reading Got;
-        if(EastInterview::Good(R,OK)&&R->GetContent().Num()<=512){
+        if(R.OK()&&R.Bytes.Num()<=512){
             TSharedPtr<FJsonObject> Data;bool Available=false;
             int32 A=0,B=0;
-            if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R->GetContentAsString()),Data)&&Data.IsValid()
+            if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R.Text()),Data)&&Data.IsValid()
               &&Data->TryGetBoolField(TEXT("reader"),Available)&&Available
               &&Data->TryGetNumberField(TEXT("support"),A)&&Data->TryGetNumberField(TEXT("object"),B)
               &&A>=0&&B>=0&&A<=31&&B<=31&&!(A&B))Got={unsigned(A),unsigned(B),true};
         }
         P->Reply(ActiveTurn,Got);
-    });
-    if(!Req->ProcessRequest())Reply(ActiveTurn,{});
+    };
+    if(!LocalActor->Request(TEXT("/reason"),Object,11.f,OnReading))Reply(ActiveTurn,{});
 }
 void FTheoryDesk::Read(RainWalk::Walk& S,RainWalk::Instrument& Q){
     if(View!=Page::Reading||!bPending)return;
@@ -160,10 +168,8 @@ void FTheoryDesk::Read(RainWalk::Walk& S,RainWalk::Instrument& Q){
 }
 void FTheoryDesk::Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,float dt){
     Attention=FMath::FInterpTo(Attention,Active()?1.f:0.f,dt,8.4f);
-    if(S.survey&&!bAtTable&&S.count()>=2){
-        auto Request=EastInterview::Post(TEXT("/desk"),MakeShared<FJsonObject>());
-        Request->SetTimeout(1.8f);Request->ProcessRequest();
-    }
+    if(S.survey&&!bAtTable&&S.count()>=2&&LocalActor)
+        LocalActor->Request(TEXT("/desk"),MakeShared<FJsonObject>(),8.f);
     bAtTable=S.survey||Q.resume;
     if(!Active())return;
     if(!S.survey||Revision!=Q.revision||Selection!=Q.picked||Orientation!=Q.dial(S)){Exit(PC);return;}
@@ -176,41 +182,80 @@ void FTheoryDesk::Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instr
             const unsigned SoftOnly=(Local.plausible&~Local.certain)&RainWalk::Inquiry::Exchange::need(Q.picked);
             if(Elapsed>10.9||!SoftOnly||Local.evasive||Local.reject){++Sequence;Last={};bPending=true;}
         }
-        if(bPending&&SecondsIn>.28f){Read(S,Q);return;}
+        if(bPending&&SecondsIn>.28f&&!Turning(S,Q)){Read(S,Q);return;}
     }
     if(!IsValid(PC)||bSim)return;
-    auto Hit=[PC](FKey Key){return PC->WasInputKeyJustPressed(Key);};
-    if(View==Page::Writing){
-        if(Hit(EKeys::Escape))bReturn=true;
-        if(bReturn||bSubmitted){
-            if(bSubmitted&&Words.Len()>340){bTooLong=true;bSubmitted=false;return;}
-            bool Go=bSubmitted&&!Words.IsEmpty();
-            if(!Go&&Edit.IsValid())Draft=Edit->GetText().ToString().Left(340);
-            ClearEditor(PC);
-            if(Go)Speak(Words,Q);
+    auto Hit=[PC](FKey K){return FRainInput::Hit(PC,K);};
+    using State=RainWalk::Inquiry::Issue;
+    const bool Back=Hit(EKeys::Escape)||Hit(EKeys::RightMouseButton)||bReturn;
+    const bool Writing=View==Page::Writing;
+    if(Back||Hit(EKeys::M)){
+        if(!Hit(EKeys::M)&&View==Page::Testimony){
+            View=Page::Notes;
+            if(bResumeTyping)Type(PC);
+            bResumeTyping=false;return;
         }
-        return;
-    }
-    if(Guard>0)return;
-    if(Hit(EKeys::Escape)||Hit(EKeys::RightMouseButton)){
-        if(View==Page::Testimony||bShowHelp){View=Page::Notes;bShowHelp=false;return;}
-        if(View==Page::Reading){++Sequence;Draft=Words;View=Page::Notes;return;}
         Exit(PC);S.paperSound=true;return;
     }
     if(View==Page::Reading){
         if(Hit(EKeys::SpaceBar)){++Sequence;Last={};bPending=true;}
         return;
     }
-    if(Hit(EKeys::J)||Hit(EKeys::Tab)){
-        View=View==Page::Testimony?Page::Notes:Page::Testimony;
-        bShowHelp=false;S.paperSound=true;return;
+    if(Guard>0&&!Writing)return;
+    if(Hit(EKeys::J)){
+        if(View==Page::Testimony){
+            View=Page::Notes;
+            if(bResumeTyping)Type(PC);
+            bResumeTyping=false;
+        }else{
+            bResumeTyping=Writing;
+            if(Writing){SaveDraft();ClearEditor(PC);}
+            View=Page::Testimony;
+        }
+        S.paperSound=true;return;
     }
     if(View==Page::Testimony)return;
-    using State=RainWalk::Inquiry::Issue;
     if(Hit(EKeys::G)&&Q.argument.issue!=State::Complete&&Q.argument.issue!=State::Review){
         ClueDepth=bShowHelp?ClueDepth+1:1;
         if(ClueDepth>2)ClueDepth=0;
         bShowHelp=ClueDepth>0;return;
+    }
+    if(Hit(EKeys::Tab)){
+        if(Writing){SaveDraft();ClearEditor(PC);}
+        else Type(PC);
+        return;
+    }
+    int Turn=int(Hit(EKeys::Right)||(Writing&&Hit(EKeys::R)))-int(Hit(EKeys::Left)||Hit(EKeys::Q));
+    if(Turn){
+        Q.step(S,Turn);
+        Revision=Q.revision;Orientation=Q.dial(S);
+        return;
+    }
+    if(Hit(EKeys::N)){
+        Exit(PC);Q.book(S);return;
+    }
+    if(Hit(EKeys::SpaceBar)){Q.sightline(S);return;}
+    int i=0;
+    for(const auto& Digit:{EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five}){
+        if(Hit(Digit)&&(S.seen&(1<<i))){
+            Exit(PC);Q.mark(S,i);
+            if(Q.prepared(S)==RainWalk::Instrument::Check::Explain)Open(PC,S,Q);
+            return;
+        }
+        ++i;
+    }
+    if(Writing){
+        if(Edit&&(Hit(EKeys::Enter)||Hit(EKeys::E))){
+            Words=Edit->GetText().ToString().TrimStartAndEnd();
+            bSubmitted=true;
+        }
+        if(bSubmitted){
+            if(Words.IsEmpty()||Words.Len()>340||Turning(S,Q)){
+                bTooLong=Words.Len()>340;bSubmitted=false;return;
+            }
+            ClearEditor(PC);Speak(Words,Q);
+        }
+        return;
     }
     if(Hit(EKeys::E)&&Q.assess(S)==RainWalk::Instrument::Check::Review){
         Q.submitCase(S);S.paperSound=true;Exit(PC);return;
@@ -237,7 +282,7 @@ FString FTheoryDesk::Host(const RainWalk::Instrument& Q)const{
             TEXT("我同意表盘很特别。它记录的数字，足够证明昨晚屋里的状况吗？");
     }
     if(A.issue==Issue::Position)return bShowHelp?
-        TEXT("先退回桌面，看模型上哪一面此刻在下，再用你刚才的话复述一遍。"):
+        TEXT("看模型上哪一面此刻在下。把它摆到你描述的位置，刚才的陈述我会留着。"):
         TEXT("我听懂了。可按你的说法，我站到模型的窗边，真的会看到昨晚的景象吗？再摆一次给我看。");
     if(A.issue==Issue::Review)return TEXT("我把你的意思记在下面了。请核对，尤其是先后和方向。和你想说的一样，再确认这次复原。");
     if(A.issue==Issue::Complete)return TEXT("这份陈述已经记下。回到复原台，就可以回看那一夜。");
@@ -348,16 +393,31 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
         }
         ++n;
     }
+    auto UI=FRainInput::For(Hud->GetOwningPlayerController());
+    auto button=[&](FKey Key,const FString& Caption,float left,float top,float span,bool primary=false){
+        float X=x+left*k,Y=y+top*k;
+        bool hot=UI&&UI->Target(Key,X,Y,span*k,46*k);
+        FLinearColor tint=primary?(hot?paper:gold):hot?gold:paper;
+        Hud->DrawRect(primary?tint:hot?FLinearColor(.151,.109,.071,.98):FLinearColor(.024,.037,.046,.974),X,Y,span*k,46*k);
+        if(!primary)Hud->DrawLine(X,Y+45*k,X+span*k,Y+45*k,hot?gold:line,k);
+        float sw=0,sh=0,size=1.04;
+        Hud->GetTextSize(Caption,sw,sh,Font,size*k);
+        if(sw>(span-14)*k)size*=(span-14)*k/sw;
+        Hud->GetTextSize(Caption,sw,sh,Font,size*k);
+        Hud->DrawText(Caption,primary?ink:tint,X+(span*k-sw)*.5f,Y+(46*k-sh)*.5f,Font,size*k);
+    };
     if(View==Page::Testimony){
         label(TEXT("只有她亲口说过的话会记在这里。"),31,608,1.f,quiet);
-        label(TEXT("J / Esc     回到陈述"),31,654,1.05,gold);
+        button(EKeys::J,bResumeTyping?TEXT("J   继续书写"):TEXT("J   回到陈述"),397,632,158,true);
         return;
     }
     rule(162);
     label(TEXT("主持人"),31,186,1.05,A.issue==Issue::Conflict?copper:gold);
     if(bShowHelp)label(FString::Printf(TEXT("提示   %d / 2"),ClueDepth),449,186,.98f,quiet);
-    else label(TEXT("J   核对证词"),431,186,.99f,quiet);
-    if(View==Page::Reading){
+    else if(A.turns)label(TEXT("已保留笔录"),431,186,.99f,quiet);
+    if(Turning(S,Q)){
+        para(TEXT("等板子落稳，再从窗外看一眼。刚才的话还记在这里。"),31,230,514,3,1.24f,paper,35);
+    }else if(View==Page::Reading){
         para(TEXT("让我听听，你是怎么把这两件事连起来的……"),31,230,514,3,1.24f,paper,35);
     }else para(Host(Q),31,230,514,3,1.24f,paper,35);
     FString said=Ledger::Retell(Q.picked,A.known);
@@ -372,21 +432,46 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
     bool writing=View==Page::Writing,waiting=View==Page::Reading;
     bool review=A.issue==Issue::Review||A.issue==Issue::Complete;
     label(writing?(bRewrite?TEXT("重新陈述"):TEXT("塔   /   我的理由")):TEXT("塔"),31,431,1.02,gold);
-    if(!writing){
+    if(!writing&&!waiting&&!Draft.IsEmpty()){
+        label(TEXT("草稿已存"),444,431,.98f,teal);
+        para(Draft,31,472,510,4,1.11,paper,30);
+    }else if(!writing){
         bool empty=PrevLine.IsEmpty()&&!waiting;
         para(empty?FString(TEXT("先说说选它的理由。两份手记可以分开解释。")):waiting?Words:PrevLine,31,472,510,4,1.11,empty?quiet:paper,30);
     }
     rule(615);
+    if(waiting){
+        button(EKeys::SpaceBar,TEXT("Space   先核对原句"),31,633,235);
+        button(EKeys::Escape,TEXT("Esc   暂存并返回模型"),278,633,277);
+        return;
+    }
+    float bar=-x/k*.5f-315;
+    Hud->DrawRect(FLinearColor(.005,.012,.015,.94),x+(bar-13)*k,y+620*k,656*k,69*k);
+    button(EKeys::Left,writing?TEXT("Ctrl Q  左转"):TEXT("←   左转"),bar,631,114);
+    button(EKeys::Right,writing?TEXT("Ctrl R  右转"):TEXT("→   右转"),bar+122,631,114);
+    if(S.seen&4)button(EKeys::SpaceBar,Q.window?TEXT("回到全景"):TEXT("窗外视角"),bar+244,631,118);
+    button(EKeys::N,TEXT("翻手记"),bar+370,631,95);
+    button(EKeys::M,TEXT("Esc   回模型"),bar+473,631,157);
     if(writing){
         int count=Edit?Edit->GetText().ToString().Len():0;
         bool excess=count>340;
-        label(FString::Printf(TEXT("%d / 340"),count),447,431,.98f,excess?copper:quiet);
-        label(excess?TEXT("请分两次说，已经写下的内容会保留。"):TEXT("Enter    说完了       Shift + Enter    换行       Esc    暂存"),31,648,1.05f,excess?copper:gold,520);
-    }else if(waiting)label(TEXT("Space    先核对原句              Esc    撤回"),31,647,1.05f,quiet);
-    else if(review)label(A.issue==Issue::Complete?TEXT("Esc    回到模型，按 P 回看当夜"):TEXT("E    确认复原       T    补充       R    重写       Esc    返回"),31,645,1.11f,gold,521);
-    else{
-        label(A.turns?TEXT("T    接着说       R    重写       G    提示       Esc    返回模型"):
-                      TEXT("T / Enter    陈述理由          G    要个提示          Esc    返回模型"),31,645,1.09f,gold,524);
+        label(excess?TEXT("超过 340 字，请分两次说"):FString::Printf(TEXT("Shift Enter  换行     %d / 340"),count),286,431,.94f,excess?copper:quiet,266);
+        button(EKeys::Tab,TEXT("Tab  暂存"),31,633,107);
+        button(EKeys::J,TEXT("Ctrl J  证词"),146,633,122);
+        if(review)label(A.issue==Issue::Complete?TEXT("已确认"):TEXT("待核对"),306,645,.99,quiet);
+        else button(EKeys::G,TEXT("Ctrl G  提示"),276,633,126);
+        button(EKeys::Enter,Turning(S,Q)?TEXT("等待停稳"):TEXT("Enter  提交"),410,633,145,!excess&&!Turning(S,Q));
+    }else if(review){
+        button(EKeys::J,TEXT("J  证词"),31,633,94);
+        button(EKeys::T,TEXT("T  补充"),133,633,100);
+        button(EKeys::R,TEXT("R  重写"),241,633,100);
+        if(A.issue==Issue::Complete)button(EKeys::M,TEXT("返回复原台"),349,633,206,true);
+        else button(EKeys::E,Turning(S,Q)?TEXT("等待停稳"):TEXT("E  确认复原"),349,633,206,!Turning(S,Q));
+    }else{
+        button(EKeys::J,TEXT("J   证词"),31,633,99);
+        button(EKeys::G,TEXT("G   提示"),138,633,99);
+        if(A.turns)button(EKeys::R,TEXT("R   重写"),245,633,99);
+        button(EKeys::T,!Draft.IsEmpty()?TEXT("T   继续书写"):A.turns?TEXT("T   接着说"):TEXT("T / Enter    陈述理由"),A.turns?352:245,633,A.turns?203:310,true);
     }
 }
 

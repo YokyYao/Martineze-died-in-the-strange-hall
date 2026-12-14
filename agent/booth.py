@@ -127,6 +127,10 @@ def spoken(who,line,pose=-1):
         clip=disk.read_bytes()
         if clip[:4]==b'RIFF' and (who=='2' or b'VSME' in clip):
             return clip
+    # On a CPU worker favor short, synchronous replies. The acted archive
+    # above stays available, including the hand-aligned mouth curves.
+    if os.environ.get('RAIN_CPU')=='1':
+        return speak(who,line,expression=who=='1')
     if len(line)>233 or len(line.split())>33:raise ValueError('use long-form reader')
     accent={51:'remember',52:'art',53:'assure',55:'lost',21:'afraid',7:'worry',39:'insist'}.get(pose,EMOTION.get(pose))
     samples=perform(details(who,line,accent))

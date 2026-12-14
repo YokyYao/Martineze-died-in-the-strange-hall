@@ -20,9 +20,9 @@ int main(){
         const char* reason="法医推算的死亡早于夜访。房间上下颠倒，活动板遮住了人。";
         q.explain(s,reason);assert(q.feedback==Instrument::Check::Inconsistent&&!q.solved);
         q.step(s,-1);q.step(s,-1);advance(.69);assert(q.assess(s)==Instrument::Check::Busy);
-        advance(1.34);assert(q.dial(s)==3&&q.board<0);q.step(s,-1);advance(2.1);q.submitCase(s);
-        assert(!q.solved&&q.argument.known==0);
-        q.explain(s,reason);assert(!q.solved&&q.assess(s)==Instrument::Check::Review);
+        advance(1.34);assert(q.dial(s)==3&&q.board<0);q.step(s,-1);advance(2.1);
+        assert(!q.solved&&q.argument.turns==1&&q.argument.connected(12));
+        assert(q.assess(s)==Instrument::Check::Review);
         q.submitCase(s);assert(q.solved&&q.feedback==Instrument::Check::Proven);
         assert(q.body==s.goal&&q.dial(s)==2&&q.board>11.5f);
         q.step(s,1);advance(1.93);q.step(s,1);advance(2.14);

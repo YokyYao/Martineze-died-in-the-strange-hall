@@ -33,6 +33,10 @@ public:
     UPROPERTY(Transient) TMap<FName,TObjectPtr<USoundBase>> Cues;
     UPROPERTY(Transient) TObjectPtr<ARainWitness> Guest;
     UPROPERTY(Transient) TObjectPtr<URainInterview> Interview;
+    TSharedPtr<struct FRainInput> Interface;
+    TSharedPtr<struct FEastActor> LocalActor;
+    void LocalAI(bool Enabled);
+    FString ActorStatus()const;
     bool CanSpeak() const;
     float DialogueGain() const;
     void ApplyOptions();
@@ -45,6 +49,11 @@ public:
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> ThoughtVoice;
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> ThresholdVoice;
     void Threshold(float dt,bool interrupt);
+    UPROPERTY(Transient) TObjectPtr<UAudioComponent> ReadingVoice;
+    UPROPERTY(Transient) TObjectPtr<class USoundWaveProcedural> ReadingWave;
+    void ReadEntry(float Seconds);
+    void VoiceAction(bool Repeat);
+    void StopEntry();
     void BindVolume();
     void DisplayVolume(FVector& Cam, FRotator& Look, float& Fov);
     bool WorkbenchKeys(APlayerController* PC,float dt);
@@ -65,12 +74,21 @@ public:
     void PushLever(FVector& Eye,FRotator& Gaze,float& Field);
     void CameraCut();
     void AnimateStructure(FVector& Cam, FRotator& Look, float& Fov);
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Tablet;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Section;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Post;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Letter;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Pencil;
+    void InstallInserts();
+    void SearchCase(FVector& Eye,FRotator& Look,float& Field);
+    void EndReplay(bool Notes);
     FRainRuntime* Play=nullptr;
     UPROPERTY(Transient) TObjectPtr<USoundAttenuation> HeelFalloff;
     void Sound(FName Name,float Level,float Pitch=1);
     void StepAt(const FVector& Listener,const FRotator& Look);
     void UpdateSet();
     void CheckShot();
+    void KeyboardVisit();
 };
 UCLASS()
 class RAINMUSEUM_API ARainHUD : public AHUD
@@ -79,6 +97,9 @@ class RAINMUSEUM_API ARainHUD : public AHUD
 public:
     virtual void DrawHUD() override;
     void DrawSettings(ARainPlayer* User,float W,float H);
+    void Caption(ARainPlayer* User,float W,float H);
+    void ReviewText(ARainPlayer* User,float W,float H);
+    void InviteReplay(ARainPlayer* User,float W,float H);
 };
 UCLASS()
 class RAINMUSEUM_API ARainMode : public AGameModeBase

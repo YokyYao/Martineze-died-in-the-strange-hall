@@ -1,8 +1,12 @@
 # 马丁内斯死在惊奇馆 · 巨人馆
 
-昨夜，塔和恋人隔着窗户看过一间书房。天亮后，两个人再看了一次。
+**东岛试玩 0.11.0　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
 
-这是一个第一人称建筑推理试玩关卡。你扮演塔，可以在馆里行走、检查实物、向恋人提问，再把两份手记和自己摆出的模型交给主持人。主持人会追问你的理由。试玩没有倒计时。
+昨夜，塔和恋人从窗外看进书房。清晨，两人站回同一个位置。为什么这一次，看到的东西变了？
+
+你扮演塔，在第一人称视角下调查实物、向恋人提问，再用手记和可翻转的建筑模型复原当晚的情形。主持人会追问你选择证据的理由。试玩没有倒计时，包含一个可完整举证、复盘的建筑谜题。
+
+![巨人馆内的恋人，右侧为对话菜单和本地 AI 开关](Unreal/screens/interview.jpg)
 
 ## 从零启动
 
@@ -21,25 +25,64 @@ bash 试玩巨人馆.command
 
 如果只想检查依赖，可用 `bash 试玩巨人馆.command --check`。非默认安装路径需要指定引擎根目录，例如 `UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command`。
 
-## 怎么玩
+## 第一次进馆
 
-| 想做的事 | 操作 |
+1. 走到门前，出现提示按 **E**。进馆后先听恋人说完，再走近、面向她按 **T**。可以问她「你昨晚觉得哪里不太对劲？」。
+2. 面向可疑物品靠近调查。低处的东西要低头看。手记有英文朗读与中文字幕。杂物、私人物品也能翻看，未必能用于举证。
+3. 拿到两份记录后按 **M**，选择两页尝试解释。可以先说其中一页证明了什么，再转动模型验证另一页。想回现场时可随时退出模型。
+
+| 调查 | 操作 |
 | --- | --- |
-| 进馆调查 | WASD 移动，鼠标环视，E 互动，F 手电，G 看向可调查的方向 |
-| 与恋人交谈 | 靠近按 T，选话题或再按 T 打字。F 出示手记，J 回看对话 |
-| 查阅手记 | N 打开，左右键翻页 |
-| 尝试复原 | M 查看缩尺模型，Q 与 R 调整方向，数字键选择已记录的两份手记 |
-| 举证 | E 打开笔录，T 陈述理由，J 翻证词，G 请求提示 |
-| 回看当晚 | 完成举证后按 P，空格暂停，Esc 返回 |
+| 行走和观察 | WASD 行走，Shift 快走，鼠标环视，右键聚焦，F 手电，G 看向调查方向 |
+| 和恋人交流 | 靠近按 T，选话题或再按 T 打字。Enter 发送，空格跳过一句，F 出示手记，J 回看对话 |
+| 开关本地 AI | 在交谈选项页按 I，或在走动时按 Esc，切换「本地 AI 对话」 |
+| 查阅手记 | N 打开，← → 翻页，空格暂停或继续，T 重听，Esc 返回 |
+| 复原现场 | M 打开模型，Q / R 转动，数字 1 至 5 选择已记录的两页。观察条件满足后可按空格切换窗外视角 |
+| 举证 | E 打开笔录，T 输入，Enter 发送，Shift + Enter 换行。J 翻证词，G 听追问，核对后按 E 确认 |
+| 输入途中 | 可直接点画面上的按钮，或按 Ctrl + J 看证词，Ctrl + G 要提示，Ctrl + Q / R 转模型，Tab 暂存并切换输入焦点 |
+| 保存推理 | 打字时按 Esc 直接返回模型，按 E 再进入，T 续写。不同手记组合分别保存，姿态和机关位置会重新核对 |
+| 结案复盘 | 点击「回看当夜」或按 P。空格暂停，← → 前后半秒，按住 Shift 前后两秒。1 自动镜头，6 剖面，7 窗外。播完自动翻到三页复盘手记，N 可以提前阅读 |
+| 继续查阅 | 复原成功后，在模型前按 B 重读复盘手记。回到现场后，B 仍是昨夜的缆车 |
 
-首次游玩建议先听恋人怎么描述昨晚的见闻。手记中的记载和她亲眼看到的事情可以相互核对。无需先读代码或剧本。
+调查记录、草稿、交谈记忆和开关仅保存在本次运行中。退出游戏会清空。启动脚本会检查是否已有游戏在运行，避免重复打开。
+
+| 英文手记与同步字幕 | 复原台 |
+| --- | --- |
+| [![手记](Unreal/screens/journal.jpg)](Unreal/screens/journal.jpg) | [![模型](Unreal/screens/table.jpg)](Unreal/screens/table.jpg) |
+
+<details>
+<summary>查看一处可翻找的角落（有轻微探索提示）</summary>
+
+![第一人称在杂物箱中翻找](Unreal/screens/case.jpg)
+
+</details>
+
+## 可选的本地 AI
+
+**默认关闭。** 基础试玩包括录好的双语问答、手记朗读、举证和完整复盘。即使没装模型，仍能打字询问已覆盖的话题。希望角色接住更自由的闲聊、即兴念出短问题，或让主持人辅助理解不同表述时，再安装本地 AI。
+
+准备 arm64 版 Python 3.11，在仓库根目录运行以下命令。脚本在 `agent/.venv` 内安装依赖，从模型发布站点下载约 **5.71 GB** 的文件，另需 Python 依赖和临时空间。中断可重试。
+
+```bash
+bash 安装本地对话.command
+bash 安装本地对话.command --check
+```
+
+检查通过后正常启动，在游戏内按 **Esc → 本地 AI 对话** 或在对话菜单按 **I**。也可双击 `启动巨人馆对话.command` 以开启 AI 的方式进入。第一次加载和生成需要等候。关闭开关会停止本次游戏的推理进程。
+
+[对话模型](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit)和[主要语音模型](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit)使用 MLX。[备用语音](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)使用 Kokoro。下载来源、固定版本和校验值见[模型清单](agent/model_files.json)。游戏运行时通过本机子进程通信，询问内容不发往云端，无需账号或 API 密钥。
+
+恋人只能检索本阶段允许讲述的见闻。短问题会尝试双语朗读，即兴翻译可能不准确。主持人提取你说了哪些判断，游戏再核对证据、理由、矛盾和模型位置。关掉 AI 也能完成推理。
 
 ## 常见问题
 
 - **提示缺少游戏模块**。先运行 `bash 试玩巨人馆.command --build-only`，成功后再打开 [RainMuseum.uproject](Unreal/RainMuseum/RainMuseum.uproject)。编辑器里的关卡路径为 `/Game/Archive/Maps/EastIsland`，可用 Standalone Game 试玩。
 - **找不到 Metal 编译器**。检查 `xcode-select -p` 是否指向完整 Xcode，再用 `xcrun --find metal` 检查组件。目录只有 CommandLineTools 时，回到 Xcode 的 Locations 选择完整版本。
 - **只下载了 Source 目录**。地图和体验所需的模型在 [Content/Archive](Unreal/RainMuseum/Content/Archive)，请重新下载整个仓库。工程使用普通 Git 文件。
-- **想自己打包**。在项目根目录运行 `RAIN_CONFIG=Shipping bash Unreal/package.sh`，输出位于 `tmp/ue/Packaged/Mac/RainMuseum.app`。此包使用本机临时签名，供本地测试。
+- **本地 AI 显示模型缺失**。在仓库目录执行 `bash 安装本地对话.command --check`。这一步只校验，不会下载。缺少文件时重新运行安装脚本。基础包未内置模型时，请从源码入口运行，或重新打包。
+- **模型启动失败**。可先保持 AI 关闭。若 MLX 报告无法创建 Metal Shared Event，可用 `RAIN_JOBS=1 bash 安装本地对话.command --compat` 在工程内编译兼容库。需要 Xcode、网络和额外的编译空间，此步骤可选。
+- **想自己打包**。根目录运行 `RAIN_CONFIG=Shipping RAIN_JOBS=1 RAIN_ACTOR=0 bash Unreal/package.sh` 输出 `tmp/ue/Packaged/Mac/RainMuseum.app`。本地临时签名供自己测试。若要嵌入已装好的 AI，可改成 `RAIN_ACTOR=1`。独立包嵌入 Python 依赖的流程在 Apple 芯片和 Miniforge Python 3.11 上验证过。
+- **只想检查资源**。运行 `python3 test/chapter_assets.py` 和 `python3 test/memory_bank.py --audio`。使用 Python 3.11 即可，两项检查均不启动 UE 或加载模型。
 
 ## 内容和音频
 

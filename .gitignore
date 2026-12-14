@@ -5,6 +5,7 @@
 !/.gitattributes
 !/README.md
 !/试玩巨人馆.command
+!/安装本地对话.command
 !/Unreal/
 /Unreal/*
 !/Unreal/RainMuseum/
@@ -25,9 +26,13 @@
 !/Unreal/RainMuseum/SourceArt/Voices/
 /Unreal/RainMuseum/SourceArt/Voices/*
 !/Unreal/RainMuseum/SourceArt/Voices/dialogue.json
+!/Unreal/screens/
+/Unreal/screens/*
+!/Unreal/screens/*.jpg
 !/Unreal/package.sh
 !/Unreal/local-sign.sh
 !/Unreal/verify_player.sh
+!/Unreal/one_player.sh
 !/Unreal/island_text.py
 !/Unreal/recall.py
 !/Unreal/leaves.mm
@@ -51,6 +56,11 @@
 !/agent/speech.py
 !/agent/tower.py
 !/agent/actor_worker.py
+!/agent/build_runtime.py
+!/agent/metal_compat.py
+!/agent/setup_models.py
+!/agent/model_files.json
+!/agent/NOTICE-MLX.txt
 !/agent/folio_voice.py
 !/reel/
 /reel/*
@@ -74,7 +84,10 @@
 !/test/island.py
 !/test/read_arguments.py
 !/test/deposition_live.py
-!/test/chapter*.*
+!/test/chapter_actor.py
+!/test/chapter_assets.py
+!/test/chapter_state.cpp
+!/test/memory_bank.py
 !/启动巨人馆对话.command
 .DS_Store
 *.tmp

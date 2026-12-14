@@ -6,7 +6,7 @@ export LC_ALL=en_US.UTF-8
 UE="${UE_ROOT:-/Users/Shared/Epic Games/UE_5.9}"
 project="$PWD/Unreal/RainMuseum/RainMuseum.uproject"
 archive="${RAIN_ARCHIVE:-$PWD/tmp/ue/Packaged}"
-jobs="${RAIN_JOBS:-4}"
+jobs="${RAIN_JOBS:-2}"
 build="${RAIN_CONFIG:-Development}"
 if [[ "$build" != Development && "$build" != Shipping ]];then
   echo "Use Development or Shipping" >&2
@@ -45,8 +45,8 @@ ditto "$app" "$release"
 codesign --verify --strict --deep "$release"
 if [[ "$build" == Shipping ]];then
   /bin/bash Unreal/local-sign.sh "$release"
-  # Confirm the standalone player can reach the optional 127.0.0.1 voice client.
+  # The optional actor inherits the app sandbox. No listener or network client is required.
   codesign --display --xml --entitlements - "$release" >"$archive/client.plist" 2>/dev/null
-  /usr/bin/python3 -c 'import sys,plistlib; p=plistlib.load(open(sys.argv[1],"rb")); assert p.get("com.apple.security.app-sandbox") and p.get("com.apple.security.network.client") and not p.get("com.apple.security.network.server") and not p.get("com.apple.security.get-task-allow")' "$archive/client.plist"
+  /usr/bin/python3 -c 'import sys,plistlib; p=plistlib.load(open(sys.argv[1],"rb")); assert p.get("com.apple.security.app-sandbox") and not p.get("com.apple.security.network.client") and not p.get("com.apple.security.network.server") and not p.get("com.apple.security.get-task-allow")' "$archive/client.plist"
 fi
 echo "Local build verified in $release"

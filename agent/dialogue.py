@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 os.environ.update(HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',TOKENIZERS_PARALLELISM='false')
 BASE=Path(__file__).resolve().parent
 def scripts(complete, east):
-    return json.loads((BASE/(complete if (BASE/complete).is_file() else east)).read_text())
+    return json.loads((BASE/(complete if not os.environ.get('RAIN_ARCHIVE_ONLY') and (BASE/complete).is_file() else east)).read_text())
 CAST=scripts('roles.json','east_cast.json')
 SUBS=scripts('subtitles.json','east_subtitles.json')
 ROLES={

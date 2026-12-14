@@ -14,6 +14,12 @@ struct FGazeChange {
     bool Table=false,Swapped=true;
     bool step(int next,float dt,FVector& pos,FRotator& aim,float& fov){
         if(Mode<0)Mode=next;
+        if(next!=Mode&&next>=Replay&&Mode>=Replay){
+            // These are intentional film cuts. Restart temporal history
+            // without blacking out the very motion the player is following.
+            Mode=next;Source=pos;Facing=aim.Quaternion();Lens=fov;Time=1;Shade=0;Table=false;Swapped=true;
+            return true;
+        }
         if(next!=Mode){
             Table=(Mode==Book&&next==Model)||(Mode==Model&&next==Book);
             // If the user cancels a glance early, return from the currently
