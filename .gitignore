@@ -4,6 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/试玩巨人馆.command
 !/Unreal/
 /Unreal/*
 !/Unreal/RainMuseum/
@@ -19,7 +20,6 @@
 !/Unreal/RainMuseum/Content/
 /Unreal/RainMuseum/Content/*
 !/Unreal/RainMuseum/Content/Archive/
-/Unreal/RainMuseum/Content/Archive/Sound/mech1.uasset
 !/Unreal/RainMuseum/SourceArt/
 /Unreal/RainMuseum/SourceArt/*
 !/Unreal/RainMuseum/SourceArt/Voices/
