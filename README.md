@@ -1,21 +1,34 @@
 # 马丁内斯死在惊奇馆 · 巨人馆
 
-**东岛试玩 0.11.0　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
+**开发版 0.11.0　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
 
-昨夜，塔和恋人从窗外看进书房。清晨，两人站回同一个位置。为什么这一次，看到的东西变了？
+## 要装什么才能玩？
 
-你扮演塔，在第一人称视角下调查实物、向恋人提问，再用手记和可翻转的建筑模型复原当晚的情形。主持人会追问你选择证据的理由。试玩没有倒计时，包含一个可完整举证、复盘的建筑谜题。
+GitHub 提供可编译的游戏工程。下载源码 ZIP 后，需要在 Mac 上编译一次。仓库没有打包好的 `.app`，当前只提供 Apple 芯片 Mac 的启动脚本。
 
-![巨人馆内的恋人，右侧为对话菜单和本地 AI 开关](Unreal/screens/interview.jpg)
+| 你拿到的版本 | 需要安装 | 怎么启动 |
+| --- | --- | --- |
+| 从 GitHub 下载，先玩关卡 | **完整版 Xcode、Metal Toolchain、Epic Games Launcher 和 UE 5.9** | 双击 `试玩巨人馆.command` |
+| 从 GitHub 下载，还想和恋人自由聊天 | 在上面基础上加 **arm64 版 Python 3.11**，再用脚本下载约 **5.71 GB** 的 AI 模型 | 先运行一次 `安装本地对话.command`，再启动游戏，按 Esc 打开「本地 AI 对话」 |
+| 已经拿到带模型的 Mac 独立版 | 无需另装 UE、Xcode 或 Python | 双击 `巨人馆·Unreal 0.11.app` |
 
-## 从零启动
+**建议先玩基础版。** 角色、手部和建筑模型、动画、贴图、对白、手记旁白和复盘配乐都已包含。无需 Blender、Tripo、原模、剧本文件或付费 API。关闭 AI 也能调查、打字询问常见话题、举证和看完整复盘。
 
-本仓库提供 **Unreal Engine 5.9 源码工程**。以下步骤适用于 Apple 芯片 Mac。关卡、角色骨骼、动画、材质、环境声、对白和复盘配乐都已导入工程。基础试玩无需 Blender、Tripo、模型权重或付费 API。
+## 从 GitHub 启动
 
-1. 安装 [Xcode](https://developer.apple.com/xcode/)，打开一次完成初始化。在 Xcode 的 Settings → Locations 选择命令行工具，在 Components 核对 Metal Toolchain。
-2. 根据 [Epic 的安装指南](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine) 安装 Epic Games Launcher，在 Unreal Engine → Library 安装 UE 5.9。工程在 Apple 芯片、UE 5.9.0 和 Xcode 27.2 上开发。
-3. 下载[完整源码 ZIP](https://github.com/YokyYao/Martineze-died-in-the-strange-hall/archive/refs/heads/main.zip)并解压，或在终端运行下面三行。Git 下载保留可执行权限。
-4. 双击仓库根目录的 **试玩巨人馆.command**，或在解压目录里运行 `bash 试玩巨人馆.command`。第一次启动会编译模块和着色器。窗口打开后，点进游戏即可操作。
+1. 安装 [完整版 Xcode](https://developer.apple.com/xcode/)。打开一次，按提示完成初始化。在 **Xcode → Settings → Locations** 选好 Command Line Tools，在 **Components** 安装 **Metal Toolchain**。
+2. 按 [Epic 安装指南](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine) 安装并登录 Epic Games Launcher。在 **Unreal Engine → Library** 安装 **UE 5.9**。本项目开发环境为 UE 5.9.0 和 Xcode 27.2。
+3. [下载完整工程 ZIP](https://github.com/YokyYao/Martineze-died-in-the-strange-hall/archive/refs/heads/main.zip)，解压整个文件夹，保留 `Unreal`、`agent` 等目录。
+4. 双击根目录的 **试玩巨人馆.command**。首次启动会编译游戏模块和着色器，等游戏窗口出现后点一下窗口即可操作。
+
+如果双击脚本无法启动，在终端输入 `cd `（保留空格），把解压后的文件夹拖进终端，按回车，再运行以下命令。
+
+```bash
+bash 试玩巨人馆.command
+```
+
+<details>
+<summary>用 Git 下载或把 UE 装在了其他目录</summary>
 
 ```bash
 git clone https://github.com/YokyYao/Martineze-died-in-the-strange-hall.git
@@ -23,7 +36,36 @@ cd Martineze-died-in-the-strange-hall
 bash 试玩巨人馆.command
 ```
 
-如果只想检查依赖，可用 `bash 试玩巨人馆.command --check`。非默认安装路径需要指定引擎根目录，例如 `UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command`。
+启动脚本默认在 `/Users/Shared/Epic Games/UE_5.9` 查找引擎。自定义路径请替换下面的目录。
+
+```bash
+UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command
+```
+
+</details>
+
+## 可选安装 · 本地 AI 对话
+
+已有带模型的独立版可以跳过安装，直接在游戏里打开开关。
+
+1. 安装 [Python 3.11](https://www.python.org/downloads/macos/) 的 Apple 芯片版本。已有 Homebrew 也可运行 `brew install python@3.11`。
+2. 双击根目录的 **安装本地对话.command**，或在仓库根目录运行 `bash 安装本地对话.command`。脚本会创建项目专用环境，安装依赖并下载模型。下载中断可以重新运行。除 5.71 GB 模型外，请为依赖和临时文件留出空间。
+3. 安装完成后双击 **试玩巨人馆.command**。游戏默认关闭 AI，走动时按 **Esc → 本地 AI 对话**，或与恋人交谈时在话题菜单按 **I** 开关。无需单独启动服务。
+
+<details>
+<summary>本地使用了哪些模型？</summary>
+
+[对话模型](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit)和[主要语音模型](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit)使用 MLX。[备用语音](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)使用 Kokoro。下载来源、固定版本和校验值见[模型清单](agent/model_files.json)。游戏运行时通过本机子进程通信，询问内容不发往云端，无需账号或 API 密钥。
+
+恋人只能检索本阶段允许讲述的见闻。短问题会尝试双语朗读，即兴翻译可能不准确。主持人提取你说了哪些判断，游戏再核对证据、理由、矛盾和模型位置。关掉 AI 也能完成推理。
+
+</details>
+
+昨夜，塔和恋人从窗外看进书房。清晨，两人站回同一个位置。为什么这一次，看到的东西变了？
+
+你扮演塔，在第一人称视角下调查实物、向恋人提问，再用手记和可翻转的建筑模型复原当晚的情形。主持人会追问你选择证据的理由。试玩没有倒计时，包含一个可完整举证、复盘的建筑谜题。
+
+![巨人馆内的恋人，右侧为对话菜单和本地 AI 开关](Unreal/screens/interview.jpg)
 
 ## 第一次进馆
 
@@ -57,24 +99,10 @@ bash 试玩巨人馆.command
 
 </details>
 
-## 可选的本地 AI
+<details>
+<summary>启动故障排查和开发者打包说明</summary>
 
-**默认关闭。** 基础试玩包括录好的双语问答、手记朗读、举证和完整复盘。即使没装模型，仍能打字询问已覆盖的话题。希望角色接住更自由的闲聊、即兴念出短问题，或让主持人辅助理解不同表述时，再安装本地 AI。
-
-准备 arm64 版 Python 3.11，在仓库根目录运行以下命令。脚本在 `agent/.venv` 内安装依赖，从模型发布站点下载约 **5.71 GB** 的文件，另需 Python 依赖和临时空间。中断可重试。
-
-```bash
-bash 安装本地对话.command
-bash 安装本地对话.command --check
-```
-
-检查通过后正常启动，在游戏内按 **Esc → 本地 AI 对话** 或在对话菜单按 **I**。也可双击 `启动巨人馆对话.command` 以开启 AI 的方式进入。第一次加载和生成需要等候。关闭开关会停止本次游戏的推理进程。
-
-[对话模型](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit)和[主要语音模型](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit)使用 MLX。[备用语音](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)使用 Kokoro。下载来源、固定版本和校验值见[模型清单](agent/model_files.json)。游戏运行时通过本机子进程通信，询问内容不发往云端，无需账号或 API 密钥。
-
-恋人只能检索本阶段允许讲述的见闻。短问题会尝试双语朗读，即兴翻译可能不准确。主持人提取你说了哪些判断，游戏再核对证据、理由、矛盾和模型位置。关掉 AI 也能完成推理。
-
-## 常见问题
+如果只想检测 UE、Xcode 和关键资源，可运行 `bash 试玩巨人馆.command --check`。
 
 - **提示缺少游戏模块**。先运行 `bash 试玩巨人馆.command --build-only`，成功后再打开 [RainMuseum.uproject](Unreal/RainMuseum/RainMuseum.uproject)。编辑器里的关卡路径为 `/Game/Archive/Maps/EastIsland`，可用 Standalone Game 试玩。
 - **找不到 Metal 编译器**。检查 `xcode-select -p` 是否指向完整 Xcode，再用 `xcrun --find metal` 检查组件。目录只有 CommandLineTools 时，回到 Xcode 的 Locations 选择完整版本。
@@ -83,6 +111,8 @@ bash 安装本地对话.command --check
 - **模型启动失败**。可先保持 AI 关闭。若 MLX 报告无法创建 Metal Shared Event，可用 `RAIN_JOBS=1 bash 安装本地对话.command --compat` 在工程内编译兼容库。需要 Xcode、网络和额外的编译空间，此步骤可选。
 - **想自己打包**。根目录运行 `RAIN_CONFIG=Shipping RAIN_JOBS=1 RAIN_ACTOR=0 bash Unreal/package.sh` 输出 `tmp/ue/Packaged/Mac/RainMuseum.app`。本地临时签名供自己测试。若要嵌入已装好的 AI，可改成 `RAIN_ACTOR=1`。独立包嵌入 Python 依赖的流程在 Apple 芯片和 Miniforge Python 3.11 上验证过。
 - **只想检查资源**。运行 `python3 test/chapter_assets.py` 和 `python3 test/memory_bank.py --audio`。使用 Python 3.11 即可，两项检查均不启动 UE 或加载模型。
+
+</details>
 
 ## 内容和音频
 
