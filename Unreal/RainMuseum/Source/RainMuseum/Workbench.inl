@@ -1,0 +1,273 @@
+// Cabinet links the physical notebook to the table-top reconstruction. The same orientation drives
+// the cutaway and the full-scale replay without affecting the player's position in the level.
+namespace Archive {
+    const FVector Motor(-6730.,-6200.,-12450.);
+    const FVector Bench(1580.,6300.,-12130.);
+    const TCHAR* Cards[]={TEXT("把手"),TEXT("表盘"),TEXT("地板"),TEXT("报告"),TEXT("航行记录")};
+    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+    float ViewRatio(){
+        FVector2D extent(16,9);
+        if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(extent);
+        return FMath::Clamp(float(extent.X/FMath::Max(extent.Y,1.)),1.14f,3.61f);
+    }
+    float GiantAngle(float t){
+        return RainWalk::Winding::incline(t);
+    }
+}
+void ARainPlayer::BindVolume(){
+    auto Sheet=[this](const FName& Key)->UMaterialInstanceDynamic*{
+        if(auto A=Play->Get(Key))return A->GetStaticMeshComponent()->CreateDynamicMaterialInstance(0);
+        return nullptr;
+    };
+    Binding=Sheet(TEXT("SM_Observations"));Turning=Sheet(TEXT("SM_NewLeaf"));
+    for(int i=0;i<=5;i++){
+        FString path=FString::Printf(TEXT("/Game/Archive/Workbench/ArchiveSheet_%d.ArchiveSheet_%d"),i,i);
+        Leaves.Add(LoadObject<UTexture2D>(nullptr,*path));
+    }
+    // Register the moving sheet once. Even on a stationary spread it must have both depth
+    // and base-pass material state before the first visible turn on Metal.
+    Play->Visible(TEXT("SM_NewLeaf"),true);
+    if(Turning&&Leaves.Num()==6){
+        Turning->SetTextureParameterValue(TEXT("Spread"),Leaves[0]);
+        Turning->SetTextureParameterValue(TEXT("Memory"),Leaves[0]);
+        Turning->SetScalarParameterValue(TEXT("Reverse"),0.f);
+    }
+    UE_LOG(LogTemp,Display,TEXT("RAIN_BOOK %d textures · inner pages %d / outer leaf %d"),Leaves.Num(),int(Binding!=nullptr),int(Turning!=nullptr));
+}
+bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
+    auto& R=*Play;auto& S=R.Room;auto& Q=R.Study;
+    if(R.Test>=0||S.target>=0)return false;
+    auto Hit=[PC](FKey key){return PC->WasInputKeyJustPressed(key);};
+    auto Down=[PC](FKey key){return PC->IsInputKeyDown(key);};
+    if(R.bAerial){
+        if(Hit(EKeys::Escape)||Hit(EKeys::C)||Hit(EKeys::P)||(!Q.playback&&Hit(EKeys::B)&&R.Ride.seated))SetFlight(false);
+        else if(Hit(EKeys::SpaceBar)){
+            S.hold=!S.hold;
+            if(Replay)Replay->SetPaused(S.hold);
+            if(TransitVoice)TransitVoice->SetPaused(S.hold);
+        }else if(Q.playback){
+            for(int i=0;i<5;i++)if(Hit(Numbers[i]))R.Review.select(i);
+            int tick=Hit(EKeys::Right)-Hit(EKeys::Left);
+            if(tick){
+                R.Flight=FMath::Clamp(R.Flight+tick*(Down(EKeys::LeftShift)?2.f:.5f),0.f,22.96f);
+                if(Replay){Replay->Stop();Replay->Play(R.Flight);Replay->SetPaused(S.hold);}
+            }
+            float dx=0,dy=0;
+            if(Down(EKeys::LeftMouseButton))PC->GetInputMouseDelta(dx,dy);
+            R.Review.drag(dx*.00317f,-dy*.0041f,.141f*(Hit(EKeys::MouseScrollUp)-Hit(EKeys::MouseScrollDown)));
+            if(Hit(EKeys::RightMouseButton))R.Review.select(R.Review.picked);
+        }else{
+            if(Hit(EKeys::Two)||Hit(EKeys::B))SetSeat(true);
+            if(Hit(EKeys::One))SetSeat(false);
+            if(R.Ride.seated){
+                float dx=0,dy=0;
+                if(Down(EKeys::LeftMouseButton))PC->GetInputMouseDelta(dx,dy);
+                R.Ride.look(.181f*dx+dt*65.f*(Down(EKeys::Right)-Down(EKeys::Left)),
+                            .183f*dy+dt*51.f*(Down(EKeys::Up)-Down(EKeys::Down)),
+                            .144f*(Hit(EKeys::MouseScrollUp)-Hit(EKeys::MouseScrollDown)),R.Flight);
+                if(Hit(EKeys::RightMouseButton))R.Ride.resetView();
+            }
+        }
+        return true;
+    }
+    if(Hit(EKeys::P)&&Q.solved){SetFlight(true,true);return true;}
+    if(Hit(EKeys::M)||Hit(EKeys::N)){
+        R.bClean=R.bHelp=false;
+        if(Hit(EKeys::M))Q.model(S);else Q.book(S);
+        return true;
+    }
+    if(!S.survey&&!S.notes)return false;
+    if(Hit(EKeys::Escape)){
+        if(S.survey&&Q.window)Q.sightline(S);
+        else if(S.notes&&Q.resume)Q.book(S);else Q.close(S);
+        return true;
+    }
+    bool up=Hit(EKeys::MouseScrollUp),dn=Hit(EKeys::MouseScrollDown);
+    for(int i=0;i<5;i++)if(Hit(Numbers[i])){
+        if(S.survey)Q.mark(S,i);else Q.change(S,i+1);
+    }
+    if(S.notes){
+        if(Hit(EKeys::Left)||Hit(EKeys::A)||up)Q.turnPage(S,-1);
+        if(Hit(EKeys::Right)||Hit(EKeys::D)||Hit(EKeys::E)||Hit(EKeys::LeftMouseButton)||dn)Q.turnPage(S,1);
+        if(Hit(EKeys::T)&&Q.index>0&&Q.index<4)Sound(FName(*FString::Printf(TEXT("insight%d"),Q.index-1)),.79);
+    }else{
+        if(Hit(EKeys::SpaceBar))Q.sightline(S);
+        if(Hit(EKeys::Q))Q.step(S,-1);
+        if(Hit(EKeys::R))Q.step(S,1);
+        if(Hit(EKeys::E)||Hit(EKeys::Enter)){
+            R.bClean=R.bHelp=false;
+            R.Desk->Open(PC,S,Q);
+            return true;
+        }
+        float x=0,y=0;PC->GetInputMouseDelta(x,y);
+        if(Q.window){
+            Q.aside=FMath::Clamp(Q.aside+x*.021f+(Down(EKeys::Right)-Down(EKeys::Left))*dt*5.f,-5.6f,5.6f);
+            Q.level=FMath::Clamp(Q.level+y*.026f+(Down(EKeys::Up)-Down(EKeys::Down))*dt*8.f,-6.f,6.f);
+            if(Hit(EKeys::RightMouseButton)){Q.aside=Q.level=0;}
+            return true;
+        }
+        Q.heading+=x*.00312f+(Down(EKeys::Right)-Down(EKeys::Left))*dt*1.38f;
+        Q.lift=FMath::Clamp(Q.lift-y*.0032f+(Down(EKeys::Up)-Down(EKeys::Down))*dt*1.16f,-.09f,1.492f);
+        Q.goalZoom=FMath::Clamp(Q.goalZoom+float(up-dn)*.113f+(Down(EKeys::W)-Down(EKeys::S))*dt*.763f,.782f,1.985f);
+        if(Hit(EKeys::RightMouseButton)){Q.heading=-.169f;Q.lift=.678f;Q.goalZoom=1.f;}
+    }
+    return true;
+}
+void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
+    auto& D=*Play;auto& S=D.Room;auto& Q=D.Study;
+    float aspect=ViewRatio();
+    float push=1-RainWalk::fade(Q.entered/.74f);
+    if(S.notes){
+        FVector point=Bench+FVector(.58,173,-83.74);
+        float distance=(99.7f+6.3f*push)*FMath::Max(1.f,aspect/1.81f);
+        Cam=point+FVector(-.1864,.0087,.9824)*distance;
+        Look=(point-Cam).Rotation();Look.Roll=.57f+.86f*push;
+        Fov=48.4f;
+        const float leaf=RainWalk::fade(Q.leaf);
+        bool turning=Q.leaf<1&&Q.previous!=Q.index;
+        bool forward=Q.index>=Q.previous;
+        int left=turning&&forward?Q.previous:Q.index;
+        int right=turning&&!forward?Q.previous:Q.index;
+        if(Binding){
+            Binding->SetTextureParameterValue(TEXT("Spread"),Leaves[right]);
+            Binding->SetTextureParameterValue(TEXT("Memory"),Leaves[left]);
+        }
+        if(Turning){
+            float u=forward?leaf:1-leaf;
+            Turning->SetTextureParameterValue(TEXT("Spread"),Leaves[left]);
+            Turning->SetTextureParameterValue(TEXT("Memory"),Leaves[right]);
+            Turning->SetScalarParameterValue(TEXT("Reverse"),u>.498f?1.f:0.f);
+            D.Place(TEXT("SM_NewLeaf"),Bench+FVector(0,173,-82.7),FQuat(FVector::ForwardVector,u*PI));
+        }
+        return;
+    }
+    FQuat roll(FVector::ForwardVector,-Q.body);
+    D.Place(TEXT("SM_Maquette"),Bench,roll);
+    D.Place(TEXT("SM_BlackPlate"),Bench+roll.RotateVector(FVector(0,0,Q.board)),roll);
+    float up=Q.lift,arc=Q.heading+push*.113;
+    float widen=FMath::Abs(FMath::Cos(Q.body)*FMath::Sin(up)*FMath::Sin(arc)+FMath::Sin(Q.body)*FMath::Cos(up));
+    float vertical=FMath::Abs(FMath::Sin(Q.body));
+    float distance=(244.f+139.f*widen*widen+102.f*vertical+push*26.f)/Q.zoom;
+    distance*=FMath::Max(1.f,aspect/1.87f);
+    const FVector view(-FMath::Cos(up)*FMath::Cos(arc),FMath::Cos(up)*FMath::Sin(arc),FMath::Sin(up));
+    float attention=RainWalk::fade(D.Desk->Attention);
+    distance*=FMath::Lerp(1.f,1.58f*FMath::Clamp(Q.zoom,1.f,2.f),attention);
+    Cam=Bench+view*distance;
+    Look=(Bench+FVector(0,0,-9.4-19.6*vertical)-Cam).Rotation();
+    Look.Yaw+=FMath::RadiansToDegrees(FMath::Atan2(.209f*attention*FMath::Min(1.f,1.78f/aspect),FMath::Max(.55f,float(FMath::Cos(up)))));
+    Fov=53.1f;
+    // Keep the lens upright while following the same sash around the spindle.
+    // The rail spacing and window centre are those of the physical 1:16 model.
+    float peek=RainWalk::fade(Q.lean)*(1.f-attention);
+    if(peek>.0001f){
+        const FVector sash=Bench+roll.RotateVector(FVector(0.,-32.,0.));
+        const FVector eye=sash+FVector(-77.,Q.aside,4.1+Q.level);
+        const auto direction=(sash+FVector(-8.,-Q.aside*.4,-6.8-Q.level*.3)-eye).Rotation();
+        const FVector mid=FMath::Lerp(Cam,eye,peek);
+        Cam=mid+FVector(-48.,0,11.)*FMath::Sin(PI*peek);
+        Look=FQuat::Slerp(Look.Quaternion(),direction.Quaternion(),peek).Rotator();
+        Fov=FMath::Lerp(Fov,42.9f,peek);
+    }
+}
+void ARainPlayer::SetFlight(bool start,bool after,bool seat){
+    auto& D=*Play;auto& S=D.Room;auto& Q=D.Study;
+    if(Replay){Replay->Stop();Replay->DestroyComponent();Replay=nullptr;}
+    if(TransitVoice){TransitVoice->Stop();TransitVoice->DestroyComponent();TransitVoice=nullptr;}
+    D.Ride.begin(false);
+    D.bAerial=start;D.Flight=0;S.hold=false;D.Review.select(0);
+    CameraCut();
+    D.bHelp=false;
+    if(start){
+        Q.playback=after&&Q.solved;
+        Q.close(S);D.bHelp=false;
+        if(!Q.playback&&seat)SetSeat(true);
+        if(Q.playback&&!D.bSilent&&D.Prefs.score>0){
+            if(auto cue=Cues.Find(TEXT("mech1")))Replay=UGameplayStatics::SpawnSound2D(this,cue->Get(),.0613f*D.Prefs.score,1.f,0,nullptr,false,false);
+        }
+    }else{
+        Q.playback=false;D.RestoreInside();D.Lighting(false);
+        D.Place(TEXT("SM_GiantExterior"),FVector::ZeroVector);
+        S.stop();
+    }
+}
+void ARainPlayer::AnimateStructure(FVector& Cam,FRotator& Look,float& Fov){
+    auto& D=*Play;
+    float t=D.Flight;
+    auto f=[t](float a,float b){return RainWalk::fade((t-a)/(b-a));};
+    const float angle=GiantAngle(t);
+    FVector center(127,0,200);
+    FQuat roll(FVector::ForwardVector,-angle);
+    auto kind=D.Review.view(t);
+    const bool passage=kind==RainWalk::Winding::Gallery;
+    const bool table=kind==RainWalk::Winding::Miniature;
+    const bool machine=kind==RainWalk::Winding::Drive;
+    const bool autoCut=D.Review.picked==0;
+    auto finish=[&](){
+        Look.Yaw+=D.Review.pan*22.f;
+        Look.Pitch=FMath::Clamp(Look.Pitch+D.Review.tilt*19.,-88.,88.);
+        Fov*=FMath::Pow(.587f,D.Review.zoom);
+    };
+    auto motor=RainWalk::Winding::train(t);
+    for(const auto& hub:{TPair<FName,double>(TEXT("SM_DriveOutput"),motor.main),
+                          TPair<FName,double>(TEXT("SM_DrivePinion"),motor.pinion),
+                          TPair<FName,double>(TEXT("SM_DriveCounter"),motor.counter)}){
+        if(auto zero=D.Rest.Find(hub.Key))D.Place(hub.Key,zero->GetLocation(),FQuat(FVector::ForwardVector,hub.Value));
+    }
+    D.Visible(TEXT("SM_GiantExterior"),!passage);
+    D.Lighting(!passage,passage?FQuat::Identity:roll);
+    if(passage){
+        D.RestoreInside();
+        float u=autoCut?f(8.06f,11.24f):f(1.5f,21.5f);
+        Cam=Site(11.01-19.52*u,1.99+.13*FMath::Sin(PI*u),-5.03+.052*FMath::Sin(PI*2*u));
+        Look=FRotator(-2.33+6.81*u,-90+3.77*FMath::Sin(u*5.),-FMath::RadiansToDegrees(angle));
+        Fov=87.6f;finish();return;
+    }
+    D.HideInside();
+    D.Place(TEXT("SM_GiantExterior"),center-roll.RotateVector(center),roll);
+    if(machine){
+        FVector follow;
+        if(!autoCut){
+            double a=.34*FMath::Sin(t*.379);
+            Cam=Motor+FVector(-197.+14.*FMath::Sin(t*.491),43.+157.*a,16.+17.*FMath::Cos(t*.28));
+            follow=Motor+FVector(0,38,2);
+            Fov=76.;
+        }else if(t<9.5f){
+            double u=f(5.35,8.81);
+            Cam=Motor+FVector(-118.+67.*u,31.+99.*u,46.-61.*u);
+            follow=Motor+FVector(0.,69.+36.*u,11.-9.*u);
+            Fov=72.-25.*u;
+        }else{
+            double u=f(13.74,15.71);
+            Cam=Motor+FVector(-41.-37.*u,80.+76.*u,-17.+53.*u);
+            follow=Motor+FVector(0,104.+17.*u,5.-9.*u);
+            Fov=49.+7.*u;
+        }
+        Look=(follow-Cam).Rotation();
+        Look.Roll=autoCut?6.86*FMath::Cos(t*1.189f):0.;
+        finish();
+        D.FocusPlane=FVector::Dist(follow,Cam)-3.6f;
+        D.BlurFraction=autoCut?.0138f:.005f;
+        return;
+    }
+    if(table){
+        float drop=f(15.662,17.113);
+        double board=-11.68+23.36*drop*drop;
+        D.Place(TEXT("SM_Maquette"),Bench,roll);
+        D.Place(TEXT("SM_BlackPlate"),Bench+roll.RotateVector(FVector(0,0,board)),roll);
+        const auto follow=Bench+roll.RotateVector(FVector(-7.,-32.,0.));
+        Cam=follow+FVector(-87.,-33.+67*f(15.4,17.7),20.);
+        Look=(follow-Cam).Rotation();Fov=53.;
+        if(!autoCut){
+            Cam=Bench+FVector(-181.,64.*FMath::Sin(.319*t),104.);
+            Look=(Bench-Cam).Rotation();Fov=59.;
+        }
+        finish();return;
+    }
+    float u=f(0,7.794),v=f(10.47,15.21),z=f(17.57,23);
+    double radius=46.-24.*u+15.*v+7.3*z+13.8*FMath::Sin(angle);
+    double arc=-.96+1.52*u-1.006*v+1.173*z;
+    Cam=Site(radius*FMath::Sin(arc),-9.+16*u-10.*v+14.*z,1+radius*FMath::Cos(arc));
+    auto point=Site(6.7*(1.-u),1.31+1.6*u-4.2*v+4.3*z,.91);
+    Look=(point-Cam).Rotation();Look.Roll=1.34*FMath::Sin(t*.73);
+    Fov=65.+11.*u-13.*v+3.*z;finish();
+}

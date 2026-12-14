@@ -1,0 +1,479 @@
+[
+  {
+    "zh": "你在看什么？",
+    "en": "What are you looking at?",
+    "speaker": "2",
+    "tag": "Island_00",
+    "seconds": 1.69367,
+    "actor": "Ryan",
+    "take": 9
+  },
+  {
+    "zh": "门。你刚才伸手的时候，我也伸了手。",
+    "en": "The door. When you reached for it, so did I.",
+    "speaker": "1",
+    "tag": "Island_01",
+    "seconds": 3.84088,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你好像很熟悉这座馆。",
+    "en": "You seem to know this place.",
+    "speaker": "2",
+    "tag": "Island_02",
+    "seconds": 1.69375,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "我喜欢画房子。有些线条，闭上眼也能画出来。",
+    "en": "I like drawing houses. Some lines I could draw with my eyes shut.",
+    "speaker": "1",
+    "tag": "Island_03",
+    "seconds": 5.45421,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "我们以前见过吗？",
+    "en": "Have we met before?",
+    "speaker": "2",
+    "tag": "Island_04",
+    "seconds": 1.61367,
+    "actor": "Ryan",
+    "take": 2
+  },
+  {
+    "zh": "我记得一个小男孩，坐在餐桌对面。你刚才就像他。",
+    "en": "I remember a boy across the dinner table. You looked just like him then.",
+    "speaker": "1",
+    "tag": "Island_05",
+    "seconds": 4.97363,
+    "actor": "Vivian",
+    "take": 2
+  },
+  {
+    "zh": "还记得昨晚的门吗？",
+    "en": "Do you remember the door last night?",
+    "speaker": "2",
+    "tag": "Island_06",
+    "seconds": 3.12175,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "你说往下压。我把手放在你旁边，一起使劲。",
+    "en": "You said to push down. I put my hand next to yours, and we pushed together.",
+    "speaker": "1",
+    "tag": "Island_07",
+    "seconds": 6.17363,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你一直跟我在一起吗？",
+    "en": "Were you with me the whole time?",
+    "speaker": "2",
+    "tag": "Island_08",
+    "seconds": 1.93304,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "从九点半起，我们就在找节制。你没离开过我。",
+    "en": "We started looking for Temperance at half past nine. You never left my side.",
+    "speaker": "1",
+    "tag": "Island_09",
+    "seconds": 5.37362,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你相信报告上的时间吗？",
+    "en": "Do you trust the time on this report?",
+    "speaker": "2",
+    "tag": "Island_10",
+    "seconds": 2.72167,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "我只知道，医生见到他的时候，我们已经回到八角馆了。",
+    "en": "All I know is, we were back at the Octagon when the doctor saw him.",
+    "speaker": "1",
+    "tag": "Island_11",
+    "seconds": 4.96704,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "再说一次，好吗？",
+    "en": "Will you say that again?",
+    "speaker": "1",
+    "tag": "Island_12",
+    "seconds": 2.33429,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "有件事，我一直想问你。",
+    "en": "There is something I have wanted to ask you.",
+    "speaker": "1",
+    "tag": "Island_13",
+    "seconds": 2.49388,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "我得亲眼看看才知道。你能陪我一起去吗？",
+    "en": "I need to see for myself. Will you come with me?",
+    "speaker": "1",
+    "tag": "Island_14",
+    "seconds": 3.77375,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "我连谁教我握笔都想不起来了。",
+    "en": "I cannot even remember who taught me to hold a pencil.",
+    "speaker": "1",
+    "tag": "Island_15",
+    "seconds": 3.8525,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "刚才我说画房子的事，你还记得吗？",
+    "en": "Do you remember what I said about drawing houses?",
+    "speaker": "1",
+    "tag": "Island_16",
+    "seconds": 3.28471,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "我以为只有我觉得眼熟。",
+    "en": "I thought I was the only one who felt that way.",
+    "speaker": "1",
+    "tag": "Island_17",
+    "seconds": 3.12167,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "我在听，塔。",
+    "en": "I am listening, Tower.",
+    "speaker": "1",
+    "tag": "Island_18",
+    "seconds": 2.81275,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "先让我想一想。",
+    "en": "Give me a moment to think.",
+    "speaker": "1",
+    "tag": "Island_19",
+    "seconds": 1.77396,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你也在怕？",
+    "en": "Are you frightened, too?",
+    "speaker": "2",
+    "tag": "Island_20",
+    "seconds": 2.48475,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "嘘。你听。我总觉得，还有人会从里面应一声。",
+    "en": "Shh. Listen. I keep expecting someone to answer from the other side.",
+    "speaker": "1",
+    "tag": "Island_21",
+    "seconds": 5.53375,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "这间屋子，你先画哪儿？",
+    "en": "Where would you start in this room?",
+    "speaker": "2",
+    "tag": "Island_22",
+    "seconds": 2.33367,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "窗。光从哪儿进来，纸上就得把哪儿留白。",
+    "en": "The window. Wherever the light comes in, I leave the paper bare.",
+    "speaker": "1",
+    "tag": "Island_23",
+    "seconds": 5.45392,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "那男孩哪儿像我？",
+    "en": "What did you see in me?",
+    "speaker": "2",
+    "tag": "Island_24",
+    "seconds": 2.01408,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "你刚才低着头，想说话，又忍住了。他也这样。",
+    "en": "You looked down. You were about to say something, but you held back. He used to do that.",
+    "speaker": "1",
+    "tag": "Island_25",
+    "seconds": 6.25396,
+    "actor": "Vivian",
+    "take": 9
+  },
+  {
+    "zh": "后来你跟他说了什么？",
+    "en": "What did you say to him?",
+    "speaker": "2",
+    "tag": "Island_26",
+    "seconds": 1.77325,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "我说，我们等你。就算你最后一个举手，你那一票也算数。",
+    "en": "I said, we can wait. Even if your hand goes up last, your vote still counts.",
+    "speaker": "1",
+    "tag": "Island_27",
+    "seconds": 7.05275,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "那时候你在听什么？",
+    "en": "What were you listening for?",
+    "speaker": "2",
+    "tag": "Island_28",
+    "seconds": 2.41354,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "他的脚步。你不敲了以后，我还把耳朵贴在门上听了好一会儿。",
+    "en": "His footsteps. Long after you stopped knocking, I had my ear against that door.",
+    "speaker": "1",
+    "tag": "Island_29",
+    "seconds": 6.33375,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "从窗外能看得清吗？",
+    "en": "Could you see through the window?",
+    "speaker": "2",
+    "tag": "Island_30",
+    "seconds": 2.40467,
+    "actor": "Ryan",
+    "take": 9
+  },
+  {
+    "zh": "我把手电贴着玻璃，从地上一直照到天花板。后来我又折回去看了一次。",
+    "en": "I held the torch to the glass. I checked from floor to ceiling. Then I went back for a second look.",
+    "speaker": "1",
+    "tag": "Island_31",
+    "seconds": 9.27913,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "为什么要折回去？",
+    "en": "Why did you go back?",
+    "speaker": "2",
+    "tag": "Island_32",
+    "seconds": 2.09175,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "还记得吗？节制说他想住那间房。我想，他也许躲在那儿。",
+    "en": "Remember how Temperance wanted to stay in that room? I thought he might be hiding there.",
+    "speaker": "1",
+    "tag": "Island_33",
+    "seconds": 7.69362,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "上船时你站在哪儿？",
+    "en": "Where were you on the boat?",
+    "speaker": "2",
+    "tag": "Island_34",
+    "seconds": 1.77446,
+    "actor": "Ryan",
+    "take": 9
+  },
+  {
+    "zh": "本来在甲板上。太阳从帽檐底下照进来，晃得我睁不开眼，我只好躲进船舱。",
+    "en": "On deck, at first. Sunlight got under the brim of my hat. I could barely see, so I went below.",
+    "speaker": "1",
+    "tag": "Island_35",
+    "seconds": 9.29312,
+    "actor": "Vivian",
+    "take": 2
+  },
+  {
+    "zh": "船舱里还有谁？",
+    "en": "Who else was down there?",
+    "speaker": "2",
+    "tag": "Island_36",
+    "seconds": 1.37413,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "你，还有节制。那时候我连你们的名字都不知道，只认得面具。",
+    "en": "You and Temperance. I didn't know your names then. I only knew your masks.",
+    "speaker": "1",
+    "tag": "Island_37",
+    "seconds": 8.01367,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你觉得我看漏了什么？",
+    "en": "What have I missed?",
+    "speaker": "2",
+    "tag": "Island_38",
+    "seconds": 3.05383,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "我想把那晚的事从头讲一遍。你先听，讲错了就打断我。",
+    "en": "Let me go through that night again. Listen, and stop me if I get anything wrong.",
+    "speaker": "1",
+    "tag": "Island_39",
+    "seconds": 5.77229,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你觉得节制在里面吗？",
+    "en": "Do you think Temperance is in there?",
+    "speaker": "2",
+    "tag": "Island_40",
+    "seconds": 2.16225,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "他说他想住在这儿。我还以为他在开玩笑。",
+    "en": "He said he wanted to live here. I thought he was joking.",
+    "speaker": "1",
+    "tag": "Island_41",
+    "seconds": 3.29383,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "门口的守卫呢？",
+    "en": "Where are the guards?",
+    "speaker": "2",
+    "tag": "Island_42",
+    "seconds": 1.77196,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "一个人都没有。把手电给我。",
+    "en": "There's no one there. Give me the torch.",
+    "speaker": "1",
+    "tag": "Island_43",
+    "seconds": 3.28104,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "你在找什么？",
+    "en": "What are you looking for?",
+    "speaker": "2",
+    "tag": "Island_44",
+    "seconds": 2.49354,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "北。我画房子，总得先在纸角画一支指北的箭头。手里没笔，还改不了。",
+    "en": "North. When I draw a house, I mark north in the corner. I still do it, even without a pencil.",
+    "speaker": "1",
+    "tag": "Island_45",
+    "seconds": 8.40533,
+    "actor": "Vivian",
+    "take": 10
+  },
+  {
+    "zh": "你刚才在摸什么？",
+    "en": "What were you touching just now?",
+    "speaker": "2",
+    "tag": "Island_46",
+    "seconds": 2.41367,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "铜环上有两道细槽。我一紧张，手指就忍不住顺着它们走。",
+    "en": "Two little grooves in the brass. When I get nervous, I trace them with my finger.",
+    "speaker": "1",
+    "tag": "Island_47",
+    "seconds": 6.96746,
+    "actor": "Vivian",
+    "take": 10
+  },
+  {
+    "zh": "怎么来回走了这么久？",
+    "en": "Why do you keep pacing?",
+    "speaker": "2",
+    "tag": "Island_48",
+    "seconds": 2.0145,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "我听见另一双脚步了。停下来，才听出来是你。",
+    "en": "I heard a second pair of footsteps. When I stopped, I knew it was you.",
+    "speaker": "1",
+    "tag": "Island_49",
+    "seconds": 5.21387,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "刚才想起什么了？",
+    "en": "Did something come back to you?",
+    "speaker": "2",
+    "tag": "Island_50",
+    "seconds": 2.86888,
+    "actor": "Ryan",
+    "take": 0
+  },
+  {
+    "zh": "你刚才低着头的样子，让我想起餐桌对面的那个男孩。",
+    "en": "The way you bowed your head reminded me of that boy across the dinner table.",
+    "speaker": "1",
+    "tag": "Island_51",
+    "seconds": 6.73392,
+    "actor": "Vivian",
+    "take": 0
+  },
+  {
+    "zh": "塔？我还以为是节制。",
+    "en": "Tower? I thought it was Temperance.",
+    "speaker": "1",
+    "tag": "Island_52",
+    "seconds": 2.72467,
+    "actor": "Vivian",
+    "take": 0
+  }
+]

@@ -1,0 +1,673 @@
+#include "RainInterview.h"
+#include "StoryThreads.h"
+#include "RainPlayer.h"
+#include "RainWitness.h"
+#include "Components/AudioComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/UserInterfaceSettings.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerController.h"
+#include "HttpModule.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Base64.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Sound/SoundWaveProcedural.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "Styling/CoreStyle.h"
+
+namespace EastInterview {
+#include "IslandLines.inl"
+#include "Articulation.inl"
+static_assert(UE_ARRAY_COUNT(IslandArticulation::Records)==UE_ARRAY_COUNT(Takes));
+const TCHAR* Addr=TEXT("http://127.0.0.1:8917");
+TSharedRef<IHttpRequest,ESPMode::ThreadSafe> Post(const TCHAR* Path,TSharedRef<FJsonObject> Object){
+    auto Request=FHttpModule::Get().CreateRequest();
+    Request->SetURL(FString(Addr)+Path);
+    Request->SetVerb(TEXT("POST"));
+    Request->SetHeader(TEXT("Origin"),Addr);
+    Request->SetHeader(TEXT("Content-Type"),TEXT("application/json"));
+    Request->SetTimeout(43.f);
+    FString Payload;
+    FJsonSerializer::Serialize(Object,TJsonWriterFactory<>::Create(&Payload));
+    Request->SetContentAsString(Payload);
+    return Request;
+}
+bool Good(const FHttpResponsePtr& R,bool OK){
+    return OK&&R.IsValid()&&R->GetResponseCode()==200&&R->GetURL().StartsWith(FString(Addr)+TEXT("/"));
+}
+float Ease(float P){P=FMath::Clamp(P,0.f,1.f);return P*P*(3.f-2.f*P);}
+}
+using namespace EastInterview;
+#include "RainRecall.inl"
+
+void URainInterview::Load(ARainPlayer* Pawn,ARainWitness* Visitor,bool Quiet){
+    Player=Pawn;Actor=Visitor;bMuted=Quiet;
+    if(!Quiet)for(int i=0;i<int(UE_ARRAY_COUNT(Takes));i++){
+        FString Path=FString::Printf(TEXT("/Game/Archive/Sound/%s.%s"),Takes[i].Tag,Takes[i].Tag);
+        if(auto Sound=LoadObject<USoundBase>(nullptr,*Path))Cues.Add(i,Sound);
+    }
+}
+int URainInterview::Option(int i)const{
+    // Only introduce events already encountered by the player. Personal subjects remain available.
+    return RainWalk::Conversation::next(i,SceneSeen,Answered,RecentGesture);
+}
+void URainInterview::Controls(bool FreeCursor){
+    if(bSimulated||!IsValid(Player))return;
+    if(auto PC=Cast<APlayerController>(Player->GetController())){
+        PC->bShowMouseCursor=FreeCursor;
+        if(FreeCursor)PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+        else PC->SetInputMode(FInputModeGameOnly());
+    }
+}
+void URainInterview::Enter(int seen,bool bSim){
+    if(!IsValid(Actor)||!Actor->Ready()||Listening())return;
+    SceneSeen=seen;bSimulated=bSim;RecentGesture=Actor->RecentGesture;
+    Time=0;Hover=-1;Choice=0;Guard=.22f;Line=-1;
+    bUnavailable=false;bExhibits=bHistory=false;State=EBeat::Choose;Buttons.Reset();
+    Controls(true);
+}
+void URainInterview::DropEditor(){
+    if(Overlay&&GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+    Edit.Reset();Overlay.Reset();bCancel=false;bCommit=false;
+}
+void URainInterview::Leave(){
+    Turn++;DropEditor();
+    bHistory=bExhibits=bHaveText=false;Link=Exhibit=0;NextMemory.Reset();TextZh.Reset();TextEn.Reset();
+    BufferedWave.Empty();BufferedZh.Reset();BufferedEn.Reset();bNoReply=false;
+    if(IsValid(Actor)&&Actor->Voice)Actor->Voice->Stop();
+    Speech=nullptr;AudioEnvelope.Reset();SpeechMotion.Reset();Line=-1;Time=0;
+    if(Listening())Controls(false);
+    State=EBeat::Outside;
+}
+void URainInterview::OpenEditor(){
+    if(!GEngine||!GEngine->GameViewport||!FSlateApplication::IsInitialized()||Overlay)return;
+    bCancel=bCommit=false;CommitText.Empty();State=EBeat::Type;
+    const TWeakObjectPtr<URainInterview> Weak(this);
+    FVector2D Size(1280,720);GEngine->GameViewport->GetViewportSize(Size);
+    const float Dpi=FMath::Max(.1f,GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(int32(Size.X),int32(Size.Y))));
+    float MarginY=FMath::Clamp(float(Size.Y)*.078f,25.f,98.f)/Dpi;
+    Overlay=SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(FMargin(0,0,0,MarginY))
+    [
+        SNew(SBox).WidthOverride(FMath::Clamp(float(Size.X)*.54f,270.f,846.f)/Dpi)
+        [
+            SAssignNew(Edit,SEditableTextBox)
+              .HintText(FText::FromString(TEXT("我想问你……")))
+              .Font(FCoreStyle::GetDefaultFontStyle("Regular",FMath::Clamp(FMath::RoundToInt(Size.Y/(54.*Dpi)),14,28)))
+              .Padding(FMargin(18.f,10.f)).AllowContextMenu(false)
+              .ForegroundColor(FLinearColor(.986f,.94f,.831f))
+              .FocusedForegroundColor(FLinearColor(.986f,.94f,.831f))
+              .BackgroundColor(FLinearColor(.026f,.044f,.060f,.98f))
+              .OnKeyDownHandler_Lambda([Weak](const FGeometry&,const FKeyEvent& Ev){
+                if(Weak.IsValid()&&Ev.GetKey()==EKeys::Escape){
+                    Weak->bCancel=true;return FReply::Handled();
+                }
+                return FReply::Unhandled();
+              })
+              .OnTextCommitted_Lambda([Weak](const FText& Text,ETextCommit::Type Why){
+                if(!Weak.IsValid())return;
+                if(Why==ETextCommit::OnEnter)Weak->CommitEditor(Text);
+                else Weak->bCancel=true;
+              })
+        ]
+    ];
+    GEngine->GameViewport->AddViewportWidgetContent(Overlay.ToSharedRef(),71);
+    // A headless screenshot run has no native input-method window.
+    if(!bSimulated||!FParse::Param(FCommandLine::Get(),TEXT("RenderOffscreen")))
+        FSlateApplication::Get().SetKeyboardFocus(Edit,EFocusCause::SetDirectly);
+}
+void URainInterview::CommitEditor(const FText& Text){
+    CommitText=Text.ToString().TrimStartAndEnd().Left(188);
+    bCommit=true;
+}
+#if !UE_BUILD_SHIPPING
+bool URainInterview::TypeForCapture(const FString& Value,bool Submit){
+    if(!bCapture||!bSimulated||State!=EBeat::Type||!Edit.IsValid())return false;
+    Edit->SetText(FText::FromString(Value));
+    if(Submit)CommitEditor(Edit->GetText());
+    return true;
+}
+#endif
+void URainInterview::StartClip(USoundBase* Clip,float Gain){
+    if(!IsValid(Actor)||!Actor->Voice||bMuted)return;
+    auto Source=Actor->Voice.Get();
+    Source->Stop();
+    if(!Clip)return;
+    Source->SetSound(Clip);Source->SetVolumeMultiplier(Gain*(Player?Player->DialogueGain():1.f));
+    Source->Play();
+}
+void URainInterview::PlayLine(int Index){
+    const auto& W=Takes[Index];
+    Line=Index;Time=0;Length=W.Length;
+    Chinese=W.Zh;English=W.En;
+    Phrases.measure(Length,FCStringAnsi::Strlen(W.Envelope),[&W](int i){
+        char c=W.Envelope[i];return float(c>='a'?10+c-'a':c-'0')/15.f;
+    });
+    State=RainWalk::Conversation::question(Index)?EBeat::Question:EBeat::Reply;
+    if(State==EBeat::Question)Question=Chinese;
+    if(!bMuted)StartClip(Cues.FindRef(Index).Get(),State==EBeat::Question?.716f:.917f);
+}
+void URainInterview::MenuAction(int Pick){
+    if(State!=EBeat::Choose)return;
+    if(Pick==5||Pick==6){ShowRecords(Pick==6);return;}
+    if(Pick<0||Pick==4){Leave();return;}
+    if(Pick==3){OpenEditor();return;}
+    bUnavailable=false;Choice=Pick;Hover=-1;
+    Length=Time=0;
+    PlayLine(Option(Pick));
+}
+void URainInterview::FreeQuestion(const FString& text,int Show){
+    if(text.IsEmpty()){State=EBeat::Choose;return;}
+    Question=text.Left(188);bUnavailable=false;bHaveText=false;WaitingForVoice=0;
+    Link=0;Exhibit=Show;NextMemory.Reset();TextZh.Reset();TextEn.Reset();
+    State=EBeat::Thinking;Time=0;Length=0;Line=-1;LivePose=-1;
+    const int Active=++Turn;
+    BufferedWave.Empty();BufferedZh.Reset();BufferedEn.Reset();bNoReply=false;OwnLength=0;
+    // The question is read in Tower's voice. Only the original user wording
+    // goes to the witness, so translations never affect intent or case state.
+    // Cached questions can be heard immediately, including when offline.
+    for(const auto& Cue:Questions)if(Question==Cue.Zh||Question.Equals(Cue.En,ESearchCase::IgnoreCase)){
+        if(Cached(Cue.Zh,Cue.En,Cue.File,true)){AskWitness(Active);return;}
+        break;
+    }
+    auto Text=MakeShared<FJsonObject>();
+    Text->SetNumberField(TEXT("id"),2);
+    Text->SetStringField(TEXT("question"),Question);
+    auto Speak=Post(TEXT("/question"),Text);
+    // Keep the reading alive when the local language model shares Metal with
+    // an offline renderer. Normal latency is much shorter. Escape and skip
+    // still cancel the current turn through its request id.
+    Speak->SetTimeout(39.f);
+    Speak->OnProcessRequestComplete().BindWeakLambda(this,[this,Active](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+        if(Turn!=Active||State!=EBeat::Thinking)return;
+        if(!OK&&!R.IsValid()){LocalFallback();return;}
+        TSharedPtr<FJsonObject> Reading;
+        FString Zh,En,Encoded;TArray<uint8> PCM;
+        if(Good(R,OK)&&R->GetContent().Num()<=1400000&&
+           FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R->GetContentAsString()),Reading)&&Reading.IsValid()&&
+           Reading->TryGetStringField(TEXT("zh"),Zh)&&Reading->TryGetStringField(TEXT("en"),En)&&
+           Reading->TryGetStringField(TEXT("wav"),Encoded)&&!Zh.IsEmpty()&&Zh.Len()<=188&&!En.IsEmpty()&&En.Len()<=240&&
+           FBase64::Decode(Encoded,PCM)){
+            Receive(Zh,En,PCM,true);
+        }
+        // A missing reading should not prevent a valid interview from continuing.
+        AskWitness(Active);
+    });
+    if(!Speak->ProcessRequest()&&Turn==Active&&State==EBeat::Thinking)LocalFallback();
+}
+void URainInterview::AskWitness(int Active){
+    if(Turn!=Active||!Waiting())return;
+    auto J=MakeShared<FJsonObject>();
+    J->SetNumberField(TEXT("id"),1);J->SetNumberField(TEXT("chapter"),1);
+    J->SetNumberField(TEXT("observed"),SceneSeen);
+    J->SetNumberField(TEXT("gesture"),RecentGesture);
+    J->SetStringField(TEXT("question"),Question);J->SetStringField(TEXT("scene"),TEXT("archive"));
+    TArray<TSharedPtr<FJsonValue>> Found,Log;
+    if(SceneSeen&8)Found.Add(MakeShared<FJsonValueString>(TEXT("1.3")));
+    J->SetArrayField(TEXT("found"),Found);
+    J->SetNumberField(TEXT("exhibit"),Exhibit);
+    TArray<TSharedPtr<FJsonValue>> Stamps;
+    for(const auto& Key:Heard)Stamps.Add(MakeShared<FJsonValueString>(Key));
+    J->SetArrayField(TEXT("heard"),Stamps);
+    for(int h=FMath::Max(0,History.Num()-16);h<History.Num();h++){
+        const auto& Item=History[h];
+        TArray<TSharedPtr<FJsonValue>> Pair={MakeShared<FJsonValueString>(Item.Key),MakeShared<FJsonValueString>(Item.Value)};
+        Log.Add(MakeShared<FJsonValueArray>(Pair));
+    }
+    J->SetArrayField(TEXT("history"),Log);
+    auto Ask=Post(TEXT("/talk"),J);
+    Ask->OnProcessRequestComplete().BindWeakLambda(this,[this,Active](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+        if(Turn!=Active||!Waiting())return;
+        TSharedPtr<FJsonObject> Answer;
+        FString Zh,En;
+        if(!Good(R,OK)||R->GetContent().Num()>15000||
+           !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(R->GetContentAsString()),Answer)||
+           !Answer.IsValid()||!Answer->TryGetStringField(TEXT("reply"),Zh)||!Answer->TryGetStringField(TEXT("en"),En)||
+           Zh.IsEmpty()||Zh.Len()>185||En.IsEmpty()||En.Len()>800){AnswerFailed();return;}
+#if !UE_BUILD_SHIPPING
+        if(bCapture){
+            FString Mode;
+            if(Answer->TryGetStringField(TEXT("mode"),Mode)){
+                const TCHAR* Kind=Mode==TEXT("memory")?TEXT("memory"):Mode==TEXT("local")?TEXT("local"):TEXT("record");
+                UE_LOG(LogTemp,Display,TEXT("RAIN_DIALOGUE_SOURCE %s"),Kind);
+            }
+        }
+#endif
+        FString Topic;
+        if(Answer->TryGetStringField(TEXT("intent"),Topic)){
+            if(Topic==TEXT("rail")||Topic==TEXT("gloves"))LivePose=47;
+            else if(Topic==TEXT("compass")||Topic==TEXT("house"))LivePose=45;
+            else if(Topic==TEXT("pacing"))LivePose=49;
+            else if(Topic==TEXT("familiar")||Topic==TEXT("reflection"))LivePose=51;
+            else if(Topic==TEXT("past"))LivePose=23;
+            else if(Topic==TEXT("wish"))LivePose=52;
+            else if(Topic==TEXT("company")||Topic==TEXT("greet"))LivePose=53;
+            else if(Topic==TEXT("player"))LivePose=25;
+            else if(Topic==TEXT("together")||Topic==TEXT("time"))LivePose=9;
+            else if(Topic==TEXT("door"))LivePose=7;
+            else if(Topic==TEXT("missing")||Topic==TEXT("fear")||Topic==TEXT("storm"))LivePose=21;
+            else if(Topic==TEXT("name")||Topic==TEXT("unknown"))LivePose=55;
+            else if(Topic==TEXT("floor")||Topic==TEXT("attire"))LivePose=31;
+            else if(Topic==TEXT("safe")||Topic==TEXT("report"))LivePose=39;
+            else LivePose=13;
+        }
+        FString Key,Source;
+        TextZh=Zh;TextEn=En;bHaveText=true;WaitingForVoice=0;
+        if(Answer->TryGetStringField(TEXT("mode"),Source)&&Source==TEXT("memory")&&
+           Answer->TryGetStringField(TEXT("token"),Key)&&Key.Len()<=48){
+            ResolveRecall(Key,Zh,En);
+            if(!NextMemory.IsEmpty()){
+                if(LivePose==13)LivePose=PerformanceOf(Key);
+                for(const auto& Beat:Replies)if(Key==Beat.Id&&Cached(Zh,En,Beat.File))return;
+            }
+        }
+        ListenForAnswer(Zh,En);
+    });
+    if(!Ask->ProcessRequest()&&Waiting())AnswerFailed();
+}
+void URainInterview::ListenForAnswer(const FString& Zh,const FString& En){
+    auto J=MakeShared<FJsonObject>();J->SetStringField(TEXT("en"),En);J->SetNumberField(TEXT("id"),1);
+    J->SetNumberField(TEXT("pose"),LivePose);
+    auto Listen=Post(TEXT("/voice"),J);int Active=Turn;
+    Listen->OnProcessRequestComplete().BindWeakLambda(this,[this,Active,Zh,En](FHttpRequestPtr,FHttpResponsePtr R,bool OK){
+        if(Active!=Turn||!Waiting())return;
+        if(!Good(R,OK)||R->GetContent().Num()>4*1024*1024){AnswerFailed();return;}
+        if(State==EBeat::OwnLine){
+            // A quick answer must not interrupt the player's question.
+            BufferedZh=Zh;BufferedEn=En;BufferedWave=R->GetContent();
+            if(BufferedWave.IsEmpty())AnswerFailed();
+        }else if(!Receive(Zh,En,R->GetContent()))AnswerFailed();
+    });
+    if(!Listen->ProcessRequest()&&Waiting())AnswerFailed();
+}
+void URainInterview::AnswerFailed(){
+    if(State==EBeat::OwnLine){bNoReply=true;return;}
+    if(State==EBeat::Thinking){if(bHaveText)Written(TextZh,TextEn);else LocalFallback();}
+}
+void URainInterview::FinishOwnLine(){
+    State=EBeat::Thinking;Time=0;Length=0;
+    if(bNoReply){AnswerFailed();return;}
+    if(BufferedWave.IsEmpty())return;
+    bool ok=Receive(BufferedZh,BufferedEn,BufferedWave);
+    BufferedWave.Empty();BufferedZh.Reset();BufferedEn.Reset();
+    if(!ok)AnswerFailed();
+}
+bool URainInterview::Receive(const FString& Zh,const FString& En,const TArray<uint8>& Wave,bool Tower){
+    const int Size=Wave.Num();const uint8* p=Wave.GetData();
+    auto eq=[&](int off,const char* s){return FMemory::Memcmp(p+off,s,4)==0;};
+    auto word=[&](int off)->int{return int(p[off])+(int(p[off+1])<<8);};
+    if(Size<44||Size>4*1024*1024||!eq(0,"RIFF")||!eq(8,"WAVE"))return false;
+    int offset=0,n=0,keys=0,motion=0;
+    bool mono=false;
+    for(int i=12;i<=Size-8;){
+        int64 bytes=word(i+4)+65536LL*word(i+6);
+        if(bytes>Size-i-8)break;
+        if(eq(i,"fmt ")&&bytes>=16)mono=word(i+8)==1&&word(i+10)==1&&word(i+12)==24000&&word(i+14)==0&&word(i+22)==16;
+        if(eq(i,"data")&&!offset){offset=i+8;n=int(bytes);}
+        if(eq(i,"VSME")&&bytes>=4&&bytes<=32000&&bytes%4==0){motion=i+8;keys=int(bytes)/4;}
+        i+=int(bytes+8+(bytes&1));
+    }
+    if(!mono||n<2600||n%2||!offset)return false;
+    AudioEnvelope.Reset();
+    SpeechMotion.Reset();
+    if(motion&&keys==n/800+2){
+        SpeechMotion.Append(p+motion,4*keys);
+        UE_LOG(LogTemp,Display,TEXT("RAIN_LIPS 60 Hz · %d articulations"),keys);
+    }
+    float peak=2000;
+    for(int first=offset;first<offset+n;first+=1600){
+        double run=0;const int end=FMath::Min(first+1600,offset+n);
+        for(int j=first;j<end;j+=2){double amp=int16(word(j));run+=amp*amp;}
+        float v=FMath::Sqrt(run*2/(end-first));
+        peak=FMath::Max(v,peak);AudioEnvelope.Add(v);
+    }
+    for(auto& v:AudioEnvelope)v=FMath::Sqrt(FMath::Clamp((v-114.f)/(peak*.67f),0.f,1.f));
+    Chinese=Zh;English=En;Time=0;Length=float(n)/48000.f;
+    State=Tower?EBeat::OwnLine:EBeat::Answer;Line=-1;
+    Phrases.measure(Length,AudioEnvelope.Num(),[this](int i){return AudioEnvelope[i];});
+    if(Tower)OwnLength=Length;
+#if !UE_BUILD_SHIPPING
+    if(bCapture&&bSimulated)CapturePCM=Wave;
+#endif
+    if(!bMuted){
+        Speech=NewObject<USoundWaveProcedural>(this);
+        Speech->SetSampleRate(24000);Speech->NumChannels=1;Speech->Duration=Length;
+        Speech->SoundGroup=SOUNDGROUP_Voice;Speech->bLooping=false;
+        Speech->QueueAudio(p+offset,n);
+        StartClip(Speech,Tower?.716f:.887f);
+    }
+    if(Tower){UE_LOG(LogTemp,Display,TEXT("RAIN_LOCAL_QUESTION bilingual %d · TTS %.3fs"),Zh.Len(),Length);}
+    else{UE_LOG(LogTemp,Display,TEXT("RAIN_LOCAL_REPLY bilingual %d · TTS %.3fs / %d mouth samples"),Zh.Len(),Length,AudioEnvelope.Num());}
+    return true;
+}
+void URainInterview::LocalFallback(){
+    bUnavailable=true;
+    if(OfflineBeat())return;
+    // Recorded answers for the most common follow-ups. Never introduce locked evidence.
+    auto has=[this](std::initializer_list<const TCHAR*> items){
+        for(auto s:items)if(Question.Contains(s))return true;
+        return false;
+    };
+    int k=has({TEXT("铜环"),TEXT("摸什么"),TEXT("扶手"),TEXT("brass"),TEXT("handrail")})?47:
+          has({TEXT("罗盘"),TEXT("指北"),TEXT("compass")})?45:
+          has({TEXT("走来走去"),TEXT("来回走"),TEXT("pacing")})?49:
+          has({TEXT("发呆"),TEXT("托腮"),TEXT("下巴"),TEXT("chin")})?51:
+          has({TEXT("刚才在干什么"),TEXT("你在做什么"),TEXT("你在看什么"),TEXT("were you doing")})?45+RecentGesture*2:
+          (SceneSeen&16)&&has({TEXT("船舱"),TEXT("同船"),TEXT("同行"),TEXT("who else")})?37:
+          (SceneSeen&16)&&has({TEXT("甲板"),TEXT("上船"),TEXT("船上"),TEXT("boat")})?35:
+          (SceneSeen&4)&&has({TEXT("回去"),TEXT("折返"),TEXT("go back")})?33:
+          (SceneSeen&4)&&has({TEXT("窗"),TEXT("看清"),TEXT("手电"),TEXT("window")})?31:
+          (Answered&RainWalk::Conversation::flag(4))&&has({TEXT("男孩"),TEXT("哪里像"),TEXT("哪里像我"),TEXT("boy")})?25:
+          (Answered&RainWalk::Conversation::flag(24))&&has({TEXT("告诉他"),TEXT("对他说"),TEXT("say to him")})?27:
+          (SceneSeen&8)&&has({TEXT("几点"),TEXT("时间"),TEXT("一起"),TEXT("时候"),TEXT("time")})?9:
+          has({TEXT("眼熟"),TEXT("记得我"),TEXT("见过"),TEXT("认识"),TEXT("熟悉"),TEXT("before"),TEXT("know me"),TEXT("remember me")})?5:
+          has({TEXT("门"),TEXT("door")})?((SceneSeen&1)?7:1):
+          has({TEXT("过去"),TEXT("以前")})?5:
+          has({TEXT("画"),TEXT("房子"),TEXT("喜欢"),TEXT("爱好"),TEXT("draw"),TEXT("house")})?3:
+          has({TEXT("名字"),TEXT("记得"),TEXT("记忆"),TEXT("name")})?15:
+          has({TEXT("听"),TEXT("你好"),TEXT("hello")})?18:
+          (LastSpoken==14?12:14);
+    PlayLine(k);LastSpoken=k;
+    UE_LOG(LogTemp,Display,TEXT("RAIN_LOCAL_RECORDED %d"),k);
+}
+const FIslandLine& URainInterview::Take(int Index){
+    check(Index>=0&&Index<int(UE_ARRAY_COUNT(Takes)));
+    return Takes[Index];
+}
+FRainArticulation URainInterview::SpokenLevel(int Index,float Seconds){
+    const auto& record=Take(Index);
+    if(Seconds<0||Seconds>=record.Length)return 0;
+    const auto& face=IslandArticulation::Records[Index];
+    if(face.Data)return FRainArticulation::At(face.Data,face.Keys,Seconds);
+    const char* str=record.Envelope;
+    int length=FCStringAnsi::Strlen(str);
+    float sample=FMath::Max(0.f,Seconds-.025f)*30.f;
+    auto value=[str,length](int i){
+        if(i<0||i>=length)return 0.f;
+        char c=str[i];return (c>='a'?c-'a'+10:c-'0')/15.f;
+    };
+    int i=int(sample);
+    return .891f*FMath::Lerp(value(i),value(i+1),sample-i);
+}
+FRainArticulation URainInterview::Mouth()const{
+    if(Time>Length)return 0;
+    if(State==EBeat::Reply&&Line>=0)return SpokenLevel(Line,Time);
+    if(State==EBeat::Answer&&!SpeechMotion.IsEmpty())return FRainArticulation::At(SpeechMotion.GetData(),SpeechMotion.Num()/4,Time);
+    float sample=FMath::Max(0.f,Time-.025f)*30.f;
+    int i=int(sample);
+    auto at=[this](int k)->float{
+        if(State==EBeat::Answer)return AudioEnvelope.IsValidIndex(k)?AudioEnvelope[k]:0.f;
+        return 0.f;
+    };
+    return .891f*FMath::Lerp(at(i),at(i+1),sample-i);
+}
+
+int URainInterview::Performance()const{
+    if(SpeakingAsTower())return -3;
+    if(State==EBeat::Thinking)return -2;
+    if(State==EBeat::Answer)return LivePose;
+    return Line;
+}
+void URainInterview::Advance(float dt){
+    // A question draws the eye from the choices to the witness. Come closer
+    // on the answer, then leave room for the next set of choices before it appears.
+    bool responding=State==EBeat::Reply||State==EBeat::Answer;
+    float goal=responding?(Time<Length-.105f?1.f:0.f):SpeakingAsTower()?.53f:State==EBeat::Thinking?.46f:0.f;
+    float step=1.f-FMath::Exp(-dt*(goal<LensLead?7.9f:3.66f));
+    LensLead+=(goal-LensLead)*step;
+    Framing+=(LensLead-Framing)*step;
+    Blend=FMath::Clamp(Blend+dt*(Listening()?1.65f:-2.19f),0.f,1.f);
+    if(!Listening())return;
+    Time+=dt;Guard-=dt;
+    if(State==EBeat::Type){
+        if(!bCancel&&!bCommit)return;
+        bool Go=bCommit;DropEditor();Controls(true);Guard=.17f;
+        State=EBeat::Choose;
+        if(Go)FreeQuestion(CommitText);
+        return;
+    }
+    bool skip=false;
+    if(!bSimulated)if(auto PC=Cast<APlayerController>(Player->GetController())){
+        auto Hit=[PC](FKey k){return PC->WasInputKeyJustPressed(k);};
+        if(Hit(EKeys::Escape)||Hit(EKeys::RightMouseButton)){
+            if(InspectingNotes()){bExhibits=bHistory=false;Guard=.1f;Buttons.Reset();Hover=-1;return;}
+            Leave();return;
+        }
+        skip=Hit(EKeys::SpaceBar)||Hit(EKeys::Enter)||Hit(EKeys::LeftMouseButton);
+        if(State==EBeat::Choose&&Guard<=0){
+            float px=0,py=0;
+            Hover=-1;
+            if(PC->GetMousePosition(px,py))for(int k=0;k<Buttons.Num();k++)
+                if(Buttons[k].IsInside(FVector2D(px,py))){Hover=k;break;}
+            if(Hit(EKeys::J)&&!History.IsEmpty()){
+                if(bHistory)bHistory=false;else ShowRecords(true);
+                return;
+            }
+            if(Hit(EKeys::F)&&SceneSeen){
+                if(bExhibits)bExhibits=false;else ShowRecords(false);
+                return;
+            }
+            if(bHistory){
+                if(Hit(EKeys::Up)||Hit(EKeys::MouseScrollUp))LogOffset=FMath::Clamp(LogOffset+1,0,FMath::Max(0,History.Num()-4));
+                if(Hit(EKeys::Down)||Hit(EKeys::MouseScrollDown))LogOffset=FMath::Max(0,LogOffset-1);
+                if(skip){bHistory=false;Guard=.1f;}
+                return;
+            }
+            if(bExhibits){
+                const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+                for(int i=0;i<5;i++)if(Hit(Digits[i])){Present(i+1);return;}
+                int Dir=(Hit(EKeys::Down)||Hit(EKeys::S))-(Hit(EKeys::Up)||Hit(EKeys::W));
+                if(Dir)for(int i=0;i<5;i++){
+                    RecordChoice=(RecordChoice+5+Dir)%5;
+                    if(SceneSeen&(1<<RecordChoice))break;
+                }
+                if(Hit(EKeys::LeftMouseButton)&&Hover>=0){if(Hover==5){bExhibits=false;Guard=.1f;}else Present(Hover+1);}
+                else if(Hit(EKeys::Enter)||Hit(EKeys::SpaceBar)||Hit(EKeys::E))Present(RecordChoice+1);
+                return;
+            }
+            if(Hit(EKeys::Up)||Hit(EKeys::W))Choice=(Choice+4)%5;
+            if(Hit(EKeys::Down)||Hit(EKeys::S))Choice=(Choice+1)%5;
+            if(Hit(EKeys::One)||Hit(EKeys::NumPadOne))MenuAction(0);
+            else if(Hit(EKeys::Two)||Hit(EKeys::NumPadTwo))MenuAction(1);
+            else if(Hit(EKeys::Three)||Hit(EKeys::NumPadThree))MenuAction(2);
+            else if(Hit(EKeys::T))MenuAction(3);
+            else if(Hit(EKeys::E)||Hit(EKeys::Enter)||Hit(EKeys::SpaceBar))MenuAction(Choice);
+            else if(Hit(EKeys::LeftMouseButton)&&Hover>=0)MenuAction(Hover);
+            return;
+        }
+    }
+    if(State==EBeat::Thinking){
+        if(bHaveText)WaitingForVoice+=dt;
+        if(bHaveText&&(skip||WaitingForVoice>13.f)){++Turn;Written(TextZh,TextEn);}
+        else if(Time>41||(skip&&Time>.33f)){++Turn;LocalFallback();}
+        return;
+    }
+    if(State==EBeat::Choose)return;
+    bool done=Time>Length+(SpeakingAsTower()?.163f:.639f);
+    if(!done&&(!skip||Time<.21f))return;
+    if(IsValid(Actor)&&Actor->Voice)Actor->Voice->Stop();
+    Speech=nullptr;
+    if(State==EBeat::OwnLine){FinishOwnLine();return;}
+    if(State==EBeat::Question){PlayLine(Line+1);return;}
+    RecordExchange();
+    if(!bUnavailable){
+        if(RainWalk::Conversation::answer(Line)){
+            Answered|=RainWalk::Conversation::flag(Line-1);
+            if(Answered&RainWalk::Conversation::flag(Option(Choice)))Choice=(Choice+1)%3;
+        }
+    }
+    State=EBeat::Choose;Guard=.22f;Time=0;Line=-1;Hover=-1;
+}
+void URainInterview::Aim(FVector& Cam,FRotator& Gaze,float& Fov){
+    if(!InConversation()||!IsValid(Actor))return;
+    FVector eye=Actor->LookAt();
+    FVector delta=eye-Cam;
+    double dist=FMath::Max(delta.Size2D(),30.);
+    float f=Ease(Blend);
+    double back=FMath::Clamp(92.-dist,0.,32.);
+    Cam-=delta.GetSafeNormal2D()*(f*back);
+    dist=FMath::Max(40.,FVector::Dist2D(eye,Cam));
+    FVector2D size(16,9);
+    if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(size);
+    double ratio=FMath::Clamp(size.X/FMath::Max(1.,size.Y),1.2,3.2);
+    double attention=Ease(Framing);
+    double width=(131.-26.6*attention)*FMath::Max(1.,ratio/1.8);
+    const float target=FMath::Clamp(float(FMath::RadiansToDegrees(2.*FMath::Atan2(width*.5,dist))),23.7f,86.f);
+    auto head=eye-FVector(0.,0.,10.1-5.24*attention);
+    FRotator look=(head-Cam).Rotation();
+    look.Yaw+=FMath::RadiansToDegrees(FMath::Atan2((.141-.102*attention)*width,dist));
+    look.Roll=-.27;
+    Gaze=FQuat::Slerp(Gaze.Quaternion(),look.Quaternion(),f).Rotator();
+    Fov=FMath::Lerp(Fov,target,f);
+}
+void URainInterview::Draw(ARainHUD* Hud,float W,float H){
+    if(!InConversation()||W<50||H<50)return;
+    const float K=Ease(Blend);
+    const float sc=FMath::Clamp(FMath::Min(W/1390.f,H/771.f),.50f,3.2f);
+    const FLinearColor paper(.984f,.917f,.795f,.996f*K),gold(.963f,.576f,.19f,.974f*K),dim(.688f,.737f,.733f,.941f*K);
+    UFont* Font=GEngine->GetMediumFont();
+    auto label=[&](const FString& s,float x,float y,float size,FLinearColor color,bool center=false,float maxWidth=0.f){
+        float tw=0,th=0,mult=size*sc;
+        Hud->GetTextSize(s,tw,th,Font,mult);
+        if(maxWidth>0&&tw>maxWidth){mult*=maxWidth/tw;tw=maxWidth;}
+        if(center)x-=tw*.5f;
+        Hud->DrawText(s,FLinearColor(0,0,0,.91f*color.A),x+1,y+1.5f,Font,mult);
+        Hud->DrawText(s,color,x,y,Font,mult);
+    };
+    float height=H*.065f*K;
+    Hud->DrawRect(FLinearColor(.002f,.004f,.007f,K),0,0,W,height);
+    Hud->DrawRect(FLinearColor(.002f,.004f,.007f,K),0,H-height,W,height);
+    if(!Listening())return;
+    Buttons.Reset();
+    bool picking=State==EBeat::Choose;
+    // Align adjacent runs to the same pixel edges, so the translucent darkening is applied only once.
+    {
+    const int Bands=136;
+    float bottom=FMath::RoundToInt(H-height);
+    int y=FMath::RoundToInt(bottom-H*.321f),x=FMath::RoundToInt(W*.43f);
+    for(int i=0;i<Bands;i++){
+        float v=(i+.5f)/Bands,u=(i+1.f)/Bands;
+        int yy=FMath::RoundToInt(bottom-H*.321f*(1-u)),xx=FMath::RoundToInt(W*(.43f+.57f*u));
+        if(yy>y)Hud->DrawRect(FLinearColor(.0011f,.0041f,.007f,(picking?.46f:.926f)*K*Ease(v)),0,y,W,yy-y);
+        if(picking&&xx>x)Hud->DrawRect(FLinearColor(.001f,.003f,.005f,.91f*K*Ease(v*1.57f)),x,height,xx-x,H-2*height);
+        x=xx;y=yy;
+    }
+    }
+    if(picking){
+        float x=W*.598f+(1-K)*W*.06f,y=H*.371f;
+        float pad=sc*60;
+        if(bHistory){
+            float left=W*.536f,span=W*.429f,start=H*.164f;
+            Hud->DrawRect(FLinearColor(.006f,.013f,.017f,.83f*K),left-23*sc,start-18*sc,span+28*sc,(183+110*FMath::Min(3,History.Num()-1))*sc);
+            label(TEXT("谈  话  回  顾"),left,start,1.54,paper);
+            label(FString::Printf(TEXT("%02d    /    %02d"),History.Num()-LogOffset,History.Num()),left+span-105*sc,start+5*sc,.98,gold);
+            for(int n=0;n<4;n++){
+                int index=History.Num()-LogOffset-FMath::Min(4,History.Num())+n;
+                if(!History.IsValidIndex(index))continue;
+                const auto& Row=History[index];
+                float top=start+(55+110*n)*sc;
+                Hud->DrawLine(left,top-9*sc,left+span-13*sc,top-9*sc,FLinearColor(.53,.41,.24,.42*K),1.f);
+                label(TEXT("塔"),left,top,.98,gold);
+                label(Row.Key.Left(54),left+53*sc,top,1.00f,dim,false,span-67*sc);
+                label(TEXT("恋人"),left,top+31*sc,.95,gold);
+                int cut=Row.Value.Len();
+                if(cut>30){
+                    cut=FMath::Min(cut-3,26);
+                    for(int i=cut;i>=14;--i)if(FString(TEXT("，。？！、…")).Contains(Row.Value.Mid(i-1,1))){cut=i;break;}
+                }
+                label(Row.Value.Left(cut),left+53*sc,top+30*sc,1.10f,paper,false,span-67*sc);
+                if(Row.Value.Len()>cut)label(Row.Value.Mid(cut),left+53*sc,top+58*sc,1.1f,paper,false,span-67*sc);
+            }
+            label(TEXT("↑ ↓    翻看先前的交谈           J / Esc    返回"),left,start+(129+110*FMath::Min(3,History.Num()-1))*sc,.97f,gold,false,span);
+            return;
+        }
+        if(bExhibits){
+            y=H*.336f;
+            label(TEXT("递给她看"),x,y-91*sc,1.72f,paper);
+            label(TEXT("选一页你写下的手记"),x,y-49*sc,1.05f,dim);
+            Hud->DrawLine(x,y-16*sc,x+61*sc,y-16*sc,gold,1.15f*sc);
+            for(int n=0;n<5;n++){
+                float top=y+pad*n*.884f;
+                bool seen=(SceneSeen&(1<<n))!=0,lit=seen&&(Hover>=0?Hover:RecordChoice)==n;
+                Buttons.Emplace(FVector2D(x-sc*25,top-6*sc),FVector2D(W*.966,top+pad*.744f));
+                if(lit)Hud->DrawLine(x-13*sc,top+5*sc,x-13*sc,top+32*sc,gold,2.14f*sc);
+                FLinearColor tint=seen?lit?gold:paper:FLinearColor(.35f,.40f,.42f,.84f*K);
+                label(FString::FromInt(n+1),x,top+6*sc,1.01f,seen?gold:tint);
+                label(seen?Leaves[n]:TEXT("尚未记录"),x+45*sc,top+3*sc,1.25f,tint);
+                if(!Testimony[n].IsEmpty())label(TEXT("已谈过"),x+240*sc,top+8*sc,.94f,dim);
+            }
+            Buttons.Emplace(FVector2D(x-sc*25,y+269*sc),FVector2D(W*.966,y+318*sc));
+            label(TEXT("Esc        收起手记"),x,y+282*sc,1.05f,dim);
+            return;
+        }
+        label(TEXT("恋  人"),x,y-sc*87,1.91,paper);
+        label(TEXT("T H E   L O V E R S"),x+sc*2,y-sc*47,.78,gold);
+        Hud->DrawLine(x,y-sc*17,x+64*sc,y-sc*17,FLinearColor(.87,.49,.17,K),1.18*sc);
+        const TCHAR* keys[]={TEXT("1"),TEXT("2"),TEXT("3"),TEXT("T"),TEXT("Esc")};
+        for(int i=0;i<5;i++){
+            bool lit=(Hover>=0?Hover:Choice)==i;
+            bool used=i<3&&(Answered&RainWalk::Conversation::flag(Option(i)));
+            float top=y+(i>=3?10*sc:0);
+            FString s=i<3?FString(UTF8_TO_TCHAR(RainWalk::Conversation::topic(Option(i)))):i==3?TEXT("输入自己的问题"):TEXT("继续调查");
+            FLinearColor tint=lit?gold:used?FLinearColor(.47,.49,.47,K):i<3?paper:dim;
+            Buttons.Emplace(FVector2D(x-sc*25,top-4*sc),FVector2D(W*.966,top+pad*.83f));
+            if(lit)Hud->DrawLine(x-sc*13,top+10*sc,x-sc*13,top+33*sc,gold,2.35*sc);
+            label(keys[i],x,top+8*sc,1.09f,gold);
+            label(s,x+45*sc,top+4*sc,i<3?1.37f:1.17f,tint,false,W*.356f-45*sc);
+            y+=i>=3?pad*.801f:pad;
+        }
+        float row=H-height-44*sc;
+        if(SceneSeen||History.Num())Hud->DrawLine(x,row-10*sc,x+296*sc,row-10*sc,FLinearColor(.78,.53,.26,.42*K),1.f);
+        Buttons.Emplace(FVector2D(x-14*sc,row-8*sc),FVector2D(x+144*sc,row+34*sc));
+        Buttons.Emplace(FVector2D(x+150*sc,row-8*sc),FVector2D(x+330*sc,row+34*sc));
+        if(SceneSeen)label(TEXT("F    出示手记"),x,row,1.045f,Hover==5?gold:paper);
+        if(History.Num())label(TEXT("J    回看对话"),x+160*sc,row,1.045f,Hover==6?gold:paper);
+        if(!History.IsEmpty()){
+            label(TEXT("她刚才说"),W*.066f,H-height-79*sc,.92f,gold);
+            label(History.Last().Value,W*.066f,H-height-46*sc,1.06f,paper,false,W*.45f);
+        }
+        if(bUnavailable)label(TEXT("正在使用录好的对白     ·     用「启动巨人馆对话」可开启本机模型"),W*.5,H-38*sc,.991,dim,true,W*.86f);
+        return;
+    }
+    if(State==EBeat::Type){
+        float bw=FMath::Clamp(W*.54f,270.f,846.f);
+        float underline=H-FMath::Clamp(H*.078f,25.f,98.f)+1;
+        Hud->DrawLine((W-bw)/2,underline,(W+bw)/2,underline,FLinearColor(.72,.47,.18,.67),1.12f*sc);
+        label(TEXT("Enter    提问             Esc    取消"),W*.5f,H-38*sc,1.05f,gold,true);
+        return;
+    }
+    if(State==EBeat::Thinking){
+        label(Question,W*.5f,H-154*sc,1.34f,paper,true,W*.77f);
+        float t=Time*3.41f;
+        for(int k=-1;k<=1;k++)Hud->DrawRect(FLinearColor(.976,.627,.227,.59+.38*FMath::Sin(t-1.3*k)),W*.5f+k*16*sc,H-92*sc,4*sc,4*sc);
+        if(Time>1.f)label(bHaveText?TEXT("Space    先读回答              Esc    离开"):TEXT("Space    使用录好的回答              Esc    离开"),W*.5f,H-38*sc,.96f,dim,true);
+        return;
+    }
+    label(SpeakingAsTower()?TEXT("塔"):TEXT("恋  人"),W*.5f,H-176*sc,1.13f,gold,true);
+    // Split longer replies at nearby punctuation and whitespace to keep both languages readable.
+    int parts=FMath::Max(1,FMath::Max(FMath::DivideAndRoundUp(Chinese.Len(),38),FMath::DivideAndRoundUp(English.Len(),101)));
+    int page=FMath::Clamp(int(parts*Time/FMath::Max(Length,.06f)),0,parts-1);
+    auto segment=[&](const FString& words,bool zh){
+        if(parts<=1)return words;
+        auto edge=[&](int k){
+            int n=words.Len()*k/parts;
+            if(k==0||k>=parts)return n;
+            FString marks=zh?TEXT("，。！？、"):TEXT(" ,.!?");
+            for(int i=0;i<=FMath::Min(words.Len()/(3*parts),zh?6:13);i++)for(int j:{n-i,n+i})
+                if(j>0&&j<words.Len()&&marks.Contains(words.Mid(j-1,1)))return j;
+            return n;
+        };
+        int lo=edge(page);
+        return words.Mid(lo,edge(page+1)-lo).TrimStartAndEnd();
+    };
+    label(segment(Chinese,true),W*.5f,H-144*sc,1.68f,paper,true,W*.831f);
+    label(segment(English,false),W*.5f,H-101*sc,1.18f,dim,true,W*.861f);
+    label(TEXT("Space    跳过             Esc    离开"),W*.5f,H-37*sc,.912f,dim,true);
+}
