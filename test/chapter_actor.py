@@ -51,7 +51,15 @@ try:
     dm=request(6,'reason',statement='整座馆倒悬着，机关让门柄朝上才灵，人被黑垫掩在底下。',focus=0)
     print('DM',dm,flush=True)
     assert dm['reader'] and dm['support']&7
-    print('PASS · isolated actor, locked testimony, speech, review',flush=True)
+    question='昨晚和今早我们站在同一扇窗外吗？'
+    missing=request(7,'talk',id=1,question=question,observed=0,exhibit=8)
+    assert missing.get('link')!=8
+    window=request(8,'talk',id=1,question=question,observed=128,exhibit=8)
+    assert window.get('link')==8,window
+    again=request(9,'talk',id=1,question='你说那两次分别看到了什么？',observed=128,
+                  heard=[window['token']],history=[[question,window['reply']]])
+    assert again.get('link')==8 and again.get('token')!=window['token'],again
+    print('PASS · isolated actor, locked testimony, speech, review, last window and follow-up',flush=True)
 finally:
     app.stdin.close()
     try:app.wait(timeout=9)

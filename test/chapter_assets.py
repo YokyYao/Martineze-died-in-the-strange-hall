@@ -14,7 +14,10 @@ PAGES = ARCHIVE/'Recall'
 SRC = GAME/'Source/RainMuseum'
 ASSETS = [
     'Maps/EastIsland.umap', 'Actors/SK_Lover.uasset', 'Actors/SK_Grasp.uasset',
-    'Sound/mech1.uasset', 'Meshes/SM_Maquette.uasset',
+    'Sound/mech1.uasset', 'Meshes/SM_Maquette.uasset', 'Actors/SK_Finesse.uasset',
+    'Meshes/SM_QuietCast.uasset','Meshes/SM_TravellerTower.uasset',
+    *[f'Meshes/SM_Trace{i:02}Base.uasset' for i in range(12)],
+    *[f'Meshes/SM_Trace{i:02}Moving.uasset' for i in (2,3,4,6,9,10,11)],
     *['Meshes/SM_'+name+'.uasset' for name in
       ('CasePost','Nora','BlueStub','ProofSection','ProofTablet','BlackPlate')],
     *[f'Workbench/ArchiveSheet_{i}.uasset' for i in range(6)]
@@ -38,10 +41,15 @@ def check_narration():
     script = ast.parse((ROOT/'agent/folio_voice.py').read_text())
     book = next(ast.literal_eval(n.value) for n in script.body if isinstance(n,ast.Assign)
                 and getattr(n.targets[0],'id','')=='BOOK')
+    adds = [ast.literal_eval(n.value) for n in script.body if isinstance(n,ast.AugAssign)
+            and getattr(n.target,'id','')=='BOOK']
+    props=re.findall(r'\{[-.\df, ]+,"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\}',(SRC/'TraceList.h').read_text())
+    assert len(props)==12 and len(adds)==2
+    book+=adds[0]+[[(en,zh)] for title,zh,en in props]+adds[1]
     cues = (SRC/'DiaryText.inl').read_text()
-    lines = re.findall(r'\{([\d.]+)f,([\d.]+)f,TEXT\("([^"]+)"\)\}',cues)
+    lines = re.findall(r'\{([\d.]+)f,([\d.]+)f,TEXT\("([^"]+)"\),TEXT\("([^"]+)"\)\}',cues)
     leaves = re.findall(r'\{(\d+),(\d+),([\d.]+)f\}',cues)
-    assert len(book)==len(leaves)==14
+    assert len(book)==len(leaves)==39
     clips=set()
     offset=0
     total=0.
@@ -57,7 +65,8 @@ def check_narration():
         assert abs(size-float(duration)*24000)<1, path
         last=0.
         for en,zh in book[i]:
-            start,end,translation=lines[offset]
+            start,end,translation,original=lines[offset]
+            assert en==original
             assert re.search('[A-Za-z]',en) and re.search('[\u4e00-\u9fff]',zh), (i,offset)
             assert (translation==zh and abs(last-float(start))<.00002 and
                     float(end)>last+.32), (i,offset)
@@ -71,7 +80,11 @@ def check_narration():
     print(f'{len(leaves)} English recordings, {offset} Chinese subtitle cues, {total:.2f}s verified.')
 
 def check_ink():
-    for name in ('stock','ink06','ink07','ink08','ink09'):
+    for i in (35,36,37):
+        shape=(PAGES/f'mouth{i:02}.keys').read_bytes()
+        assert len(shape)%4==0 and max(shape)>35
+    assert len(zlib.decompress((PAGES/'inscriptions.type').read_bytes()))==1280*1472*4
+    for name in ['stock']+[f'ink{i:02}' for i in (0,4,*range(6,28)) if i not in (14,21)]:
         raw=zlib.decompress((PAGES/(name+'.leaf')).read_bytes())
         assert len(raw)==2160*1440*4,name
         if name in ('ink06','ink07','ink08'):
@@ -85,7 +98,7 @@ def check_ink():
             assert set(raw[3::4])=={255}
         else:
             assert set(raw[3::4])=={0,1}
-    print('Journal stock, three timed ink layers and the optional loose leaf verified.')
+    print('Journal stock, ink, lips and titles verified.')
 
 if __name__=='__main__':
     validate_assets()

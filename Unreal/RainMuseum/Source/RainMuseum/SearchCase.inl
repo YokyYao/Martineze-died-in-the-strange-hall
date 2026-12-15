@@ -6,8 +6,8 @@ void ARainPlayer::SearchCase(FVector& Eye,FRotator& Look,float& Field){
     const bool live=S.target==RainWalk::Walk::Caddy&&scene;
     const bool prior=live?S.searchAgain:S.collectedLetter;
     const float t=live?S.approach:0.f;
-    const float retreat=live&&S.withdrawing?RainWalk::fade(S.back):0.f;
-    const float reach=live?1.f-retreat:0.f;
+    const float pocket=S.putAway();
+    const float reach=live?1.f-S.standUp():0.f;
     const FQuat base(FVector::UpVector,-.26);
     const FVector origin(222.4,-337.2,5.1);
     auto at=[&](FVector local){return origin+base.RotateVector(local);};
@@ -20,17 +20,21 @@ void ARainPlayer::SearchCase(FVector& Eye,FRotator& Look,float& Field){
     FQuat tied=base*FRotator(-1.8f+4.08f*arc,3.7f+2.82f*move,-1.7f-40.6f*move).Quaternion();
     bool found=live&&!prior;
     float slide=found?f(.826f,.991f):0.f;
-    if(found)letter+=FVector(-.92,-5.47,1.74)*slide+FVector(-2.,-9.,4.)*retreat;
+    // The page and wrist share this path. Clear the wooden lip first,
+    // slide into the lap, and keep both below frame during the rise.
+    if(found)letter+=FVector(-.92,-5.47,1.74)*slide+FVector(-6.6,-39.4,5.3)*pocket+
+        FVector(-1.2,0,4.65)*FMath::Sin(PI*pocket);
     Post->SetVisibility(scene);
     Pencil->SetVisibility(scene);
-    Letter->SetVisibility(scene&&!prior);
+    Letter->SetVisibility(scene&&!prior&&pocket<1.f);
     if(!scene)return;
     Post->SetWorldLocationAndRotation(at(bundle),tied);
     const float roll=prior?1.f:f(.619f,.796f),drop=prior?1.f:f(.783f,.905f);
     float settle=prior?0.f:.66f*FMath::Sin(PI*f(.905f,.953f));
     Pencil->SetWorldLocationAndRotation(at(FVector(-10.2-.82*roll,-1.96+5.66*roll,
         26.23+.43*FMath::Sin(PI*roll)-7.94*drop+settle)),base*FRotator(.23,-17.51f+19.4f*roll,577.f*roll).Quaternion());
-    Letter->SetWorldLocationAndRotation(at(letter),base*FRotator(-.4+slide*1.1,-3.-slide*5.,slide*7.4).Quaternion());
+    const FQuat letterTilt=base*FRotator(-.4+slide*1.1+4.1*pocket,-3.-slide*5.,slide*7.4).Quaternion();
+    Letter->SetWorldLocationAndRotation(at(letter),letterTilt);
     if(!live)return;
     const float lower=f(0,.304f)*reach;
     float closer=f(.49f,.86f);
@@ -42,37 +46,28 @@ void ARainPlayer::SearchCase(FVector& Eye,FRotator& Look,float& Field){
     Look=FQuat::Slerp(Look.Quaternion(),aim.Quaternion(),lower).Rotator();
     Eye=FMath::Lerp(Eye,goal,lower)+base.RotateVector(FVector(0,-6.1,6.2))*FMath::Sin(PI*lower);
     Field=FMath::Lerp(Field,63.6f-8.1f*closer,lower);
-    // Reach, move the tied packet away, release and draw the leaf closer.
-    const float touch=f(.229,.402)*(1.f-f(.641,.749));
-    const float pull=!prior?f(.736,.852):0.f;
-    const float active=FMath::Clamp((touch+pull)*reach,0.f,1.f);
-    bool visible=active>.002f;
-    RightGlove->SetVisibility(visible);RightSleeve->SetVisibility(visible);
-    if(!visible)return;
-    auto* skin=Cast<USkeletalMesh>(RightGlove->GetSkinnedAsset());
-    if(!skin)return;
-    float open=.77f+active*.176f+.048f*FMath::Sin(t*18.92f);
-    auto& targets=skin->GetMorphTargets();
-    RightGlove->ActiveMorphTargets.Reset();
-    for(int i=0;i<targets.Num();i++){
-        float value=targets[i]->GetName().EndsWith(TEXT("Uncurl"))?2.f-2.f*open:2.f*open-1.f;
-        RightGlove->MorphTargetWeights[i]=value;
-        RightGlove->ActiveMorphTargets.Add(targets[i],i);
-    }
-    const float scale=.887f;
-    const FVector start=at(FVector(-28.8,-32.1,21.3));
-    FQuat carry=base*FRotator(-21.7,51.6,21.2).Quaternion();
-    FQuat grip=base*FRotator(-20.0,73.,6.).Quaternion();
-    FQuat hand=FQuat::Slerp(carry,grip,active).GetNormalized();
-    const FVector tip(8.16,-.82,-2.2);
-    FVector contact=pull>touch?at(letter+FVector(-6.12,-3.48,.725)):
-        at(bundle)+tied.RotateVector(FVector(-4.3,.17,2.048));
-    FVector target=contact-grip.RotateVector(tip*scale);
-    FVector palm=FMath::Lerp(start,target,active)+base.RotateVector(FVector(-2.41,0,11.71))*FMath::Sin(active*PI);
-    RightGlove->SetWorldTransform(FTransform(hand,palm,FVector(scale)));
-    RightGlove->MarkRefreshTransformDirty();
-    FVector wrist=palm+hand.RotateVector(FVector(-9.83,1.14,1.22)*scale);
-    FVector elbow=at(FVector(-35.7,-57.8,26.4));
-    auto sleeve=FRotationMatrix::MakeFromYZ((elbow-wrist).GetSafeNormal(),hand.GetUpVector()).ToQuat();
-    RightSleeve->SetWorldTransform(FTransform(sleeve,wrist,FVector(scale,1.11,scale)));
+    // Keep one uninterrupted wrist trajectory from the knot to the exposed
+    // edge. Let the index open while the pencil rolls into the bottom.
+    const float begin=f(.202f,.399f);
+    const float change=prior?0.f:f(.625f,.835f);
+    const float release=prior?f(.632f,.827f):0.f;
+    const float charge=begin*(1.f-release);
+    if(charge<.001f||pocket>=1.f)return;
+    const float open=1.f-f(.338f,.405f)+f(.592f,.703f)-(prior?0.f:f(.766f,.848f));
+    const FVector knot=at(bundle)+tied.RotateVector(FVector(-3.50,.07,2.47));
+    const FVector tip=at(letter)+letterTilt.RotateVector(FVector(-6.21,-6.51,1.43));
+    const FVector CarryPoint=FMath::Lerp(knot,tip,change)+base.RotateVector(FVector(-1.83,0,8.94))*FMath::Sin(change*PI);
+    const FQuat item=FQuat::Slerp(tied,letterTilt,change);
+    const FVector depth=item.GetRightVector();
+    const FVector normal=item.GetUpVector();
+    const FVector right=-item.GetForwardVector();
+    const FQuat curl=FRotationMatrix::MakeFromXZ(-normal-right*(.184+.085*change),depth).ToQuat();
+    const FQuat view=Look.Quaternion();
+    const FQuat rest=FRotationMatrix::MakeFromXZ(view.GetForwardVector()-.41*view.GetRightVector(),depth).ToQuat();
+    const FQuat facing=FQuat::Slerp(rest,curl,Archive::FHandwork::Ease(charge,0.f,.784f)).GetNormalized();
+    const FVector start=Eye+view.GetForwardVector()*12.+view.GetRightVector()*23.1-view.GetUpVector()*21.;
+    const FVector via=FMath::Lerp(start,CarryPoint,.56)+base.RotateVector(FVector(-7.4,-2.4,11.2));
+    const FVector contact=Archive::FHandwork::Arc(start,via,CarryPoint,charge);
+    const FVector elbow=at(FVector(-36.7,-67.8,42.7-9.6*pocket));
+    Archive::FHandwork::Pinch(RightGlove.Get(),RightSleeve.Get(),contact,facing,elbow,.058f+.777f*open,.946f);
 }

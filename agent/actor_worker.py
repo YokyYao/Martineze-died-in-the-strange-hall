@@ -8,7 +8,7 @@ import sys, os, json, base64
 from pathlib import Path
 
 def dispatch(engine, path, data):
-    import dm, tower, booth
+    import dm, tower, booth, deposition
     if not isinstance(data,dict):
         raise ValueError('expected an object')
     if path=='/desk':
@@ -27,9 +27,9 @@ def dispatch(engine, path, data):
         return booth.utterance(engine,'1',str(data['en']),int(data.get('pose',-1)))
     if path!='/talk' or not all(isinstance(data.get(k,[]),list) for k in ('heard','history')):
         raise ValueError('bad operation')
-    observed=int(data.get('observed',0))&31
+    observed=deposition.observed(data.get('observed',0))
     return engine.run(dict(id=1,chapter=1,scene='archive',question=str(data['question'])[:188],
-        found=['1.3'] if observed&8 else [],observed=observed,history=data.get('history',[])[-16:],
+        found=['1.3'] if observed&8 else [],observed=observed,history=data.get('history',[])[-deposition.HISTORY_LIMIT:],
         gesture=int(data.get('gesture',0))&3,heard=data.get('heard',[])[-128:],
         exhibit=int(data.get('exhibit',0))))
 

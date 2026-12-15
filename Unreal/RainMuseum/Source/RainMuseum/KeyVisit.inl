@@ -19,7 +19,7 @@ void ARainPlayer::KeyboardVisit(){
         R.saveCheck(TEXT("Keys.txt"),Message);
         R.bKeyVisit=false;FPlatformMisc::RequestExit(false);
     };
-    if(++R.KeyAge>1600){end(TEXT("timeout"));return;}
+    if(++R.KeyAge>2200){end(TEXT("timeout"));return;}
     if(!App.IsActive()||App.GetActiveTopLevelWindow()!=Window){
         if(++R.LostFocus>300)end(TEXT("inactive game window"));
         return;
@@ -154,7 +154,10 @@ void ARainPlayer::KeyboardVisit(){
             if(!R.Reader.Paused){end(TEXT("pause narration"));return;}
             key(EKeys::Right);Delay=24;break;
         case 36:
-            if(R.Reader.Current!=7||!R.Reader.Playing||R.Reader.Paused){end(TEXT("switch reading"));return;}
+            if(R.Reader.Current!=7||!R.Reader.Playing||R.Reader.Paused||R.Reader.VisiblePage!=-1||
+               R.Reader.Layers[0].Stage!=255||R.Reader.Layers[1].Stage!=255){
+                end(TEXT("browse complete pages"));return;
+            }
             key(EKeys::Escape);Delay=26;break;
         case 37:
             if(S.notes||!S.survey||R.Reader.Playing){end(TEXT("stop narration"));return;}
@@ -164,6 +167,12 @@ void ARainPlayer::KeyboardVisit(){
             if(!R.Prefs.open){end(TEXT("settings"));return;}
             key(EKeys::I);R.WaitStart=FPlatformTime::Seconds();break;
         case 40:
+            if(FParse::Param(FCommandLine::Get(),TEXT("RainBasicTest"))){
+                if(LocalActor->Status!=FEastActor::State::Missing||LocalActor->Enabled()){
+                    end(TEXT("offline fallback"));return;
+                }
+                LocalActor->Enable(false);R.KeyStep=41;break;
+            }
             if(LocalActor->Status==FEastActor::State::Loading&&FPlatformTime::Seconds()-R.WaitStart<45.){R.KeyDelay=4;--R.KeyAge;return;}
             if(!LocalActor->Online()){end(TEXT("start actor"));return;}
             {
@@ -187,7 +196,38 @@ void ARainPlayer::KeyboardVisit(){
         case 42:
             if(LocalActor->Enabled()){end(TEXT("stop actor"));return;}
             key(EKeys::Escape);break;
-        default:end(TEXT("conversation desk replay actor"),!R.Prefs.open&&!PC->bShowMouseCursor);return;
+        case 43:
+            if(R.Prefs.open||PC->bShowMouseCursor||S.survey||S.notes){end(TEXT("exit settings"));return;}
+            S.stop();S.door[2].opening=true;S.door[2].t=1;
+            S.x=-4.201;S.z=-2.661;S.yaw=2.063;S.pitch=-.974;
+            Delay=20;break;
+        case 44:
+            if(S.interaction()!=5+RainWalk::Walk::Caddy){end(TEXT("reach box"));return;}
+            key(EKeys::E);Delay=129;break;
+        case 45:
+            if(S.reading!=RainWalk::Walk::Caddy||!Q.keepsake||S.seen!=7||R.Reader.Current!=12||
+               !R.Reader.Playing||(!R.bSilent&&!R.Reader.HasAudio)){end(TEXT("first rummage"));return;}
+            key(EKeys::E);Delay=10;break;
+        case 46:
+            if(!S.pocketing()||S.putAway()<.3f||S.standUp()>.001f){end(TEXT("grip before rise"));return;}
+            Delay=49;break;
+        case 47:
+            if(S.survey||!S.notes||S.seen!=7||Q.index!=9||R.Reader.Current!=9||
+               !R.Reader.Playing||(!R.bSilent&&!R.Reader.HasAudio)){end(TEXT("diary voice"));return;}
+            key(EKeys::T);Delay=7;break;
+        case 48:
+            if(!R.Reader.Playing||R.Reader.Time>.31f){end(TEXT("repeat entry"));return;}
+            key(EKeys::Escape);Delay=23;break;
+        case 49:
+            if(S.notes||R.Reader.Playing||S.interaction()!=5+RainWalk::Walk::Caddy){end(TEXT("return to box"));return;}
+            key(EKeys::E);Delay=126;break;
+        case 50:
+            if(!S.searchAgain||R.Reader.Current!=13||S.seen!=7||S.notes){end(TEXT("repeat rummage"));return;}
+            key(EKeys::Escape);Delay=33;break;
+        default:
+            end(TEXT("conversation desk replay actor diary"),!R.Prefs.open&&!PC->bShowMouseCursor&&
+                S.target<0&&!S.notes&&S.seen==7&&Q.solved&&Q.keepsake&&Q.argument.turns==2);
+            return;
     }
     UE_LOG(LogTemp,Display,TEXT("RAIN_INPUT step %d"),R.KeyStep);
     ++R.KeyStep;R.KeyDelay=Delay;

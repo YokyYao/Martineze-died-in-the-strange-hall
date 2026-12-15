@@ -32,18 +32,12 @@ MEMORY=OrderedDict(
     watch=[
         ('门口平时有三个守卫。昨晚……一个都不在。',"There are always three guards at the door. Last night... not one."),
         ('我记得我们敲了门，还喊了人。里面一点回应也没有。',"We knocked. We called out. Nobody answered.")],
-    missing=[
-        ('我也在找节制。我刚才还以为，他一直跟你在一起。',"I'm looking for Temperance, too. Until a moment ago, I thought he was with you."),
-        ('节制没跟我在一起。你还记得最后一次见他是什么时候吗？',"Temperance wasn't with me. When did you last see him?")],
     together=[
         ('我记得咱们一起找过节制。要我说准是哪一刻，我还得想想。',"I remember looking for Temperance with you. I need a moment to put a time to it."),
         ('我没看表。我怕记错了时间，反倒害了你。',"I didn't look at my watch. If I get the time wrong, I could hurt your case.")],
     time=[
         ('我记得，从九点半起，我们一直在酒店找节制。你没离开过我。',"I remember. From half past nine, we were looking for Temperance at the hotel. You never left my side."),
         ('我可以替你作证。九点半以后我们就在一起了。',"I can vouch for you. We were together from half past nine.")],
-    report=[
-        ('我只知道，医生见到他的时候，我们都已经回到八角馆了。',"I only know that by the time the doctor saw him, we'd all gone back to the Octagon."),
-        ('我介意的是验尸的时间。我们都回去了，医生才见到他，对吗？',"It's the time of the examination that troubles me. We were back before the doctor saw him, weren't we?")],
     floor=[
         ('我想再站到乙室的窗前看看。昨晚我从外面望进去，确实没看见人。',"I'd like to stand by that window again. When I looked in last night, I saw no one."),
         ('我愿意和你再看一遍那块板。先让我看看你发现的痕迹。',"I'll look at the panel again with you. Show me the marks you found.")],
@@ -119,13 +113,15 @@ def topic_of(q,found=False,observed=0):
 # Only IDs of delivered, authored lines travel across longer gaps in the
 # conversation. Unknown IDs, raw user claims and clipped text never become facts.
 def seen_mask(data):
-    if 'observed' in data:return int(data['observed'])&31
+    if 'observed' in data:return bank.observed(data['observed'])
     return 8 if '1.3' in data.get('found',[]) else 0
 def transcript():
     d=Path(__file__).resolve().parents[1]/'Unreal/RainMuseum/SourceArt/Voices/dialogue.json'
     if not d.is_file():return {}
     items=json.loads(d.read_text())
-    return {items[i]['zh']:(k,(items[i]['zh'],items[i]['en'])) for i,k in bank.MENU.items()}
+    # Island_11 was recorded for the later Octagon scene. The on-site report
+    # has its own canonical bilingual beats in the current chapter.
+    return {items[i]['zh']:(k,(items[i]['zh'],items[i]['en'])) for i,k in bank.MENU.items() if i!=11}
 SCRIPT=transcript()
 ALL={f'{t}#{i}':(t,row) for t,rows in MEMORY.items() for i,row in enumerate(rows)}
 PAST={row[0]:(k,row) for k,row in reversed(list(ALL.values()))}
@@ -147,7 +143,7 @@ def recall(data,engine=None):
     cue=False
     if topic!='safe' and not re.search(bank.HIDDEN,q,re.I):
         if exhibit:
-            topic=bank.gate(bank.OFFER[exhibit-1],seen) if 1<=exhibit<=5 else 'unknown'
+            topic=bank.gate(bank.OFFER[exhibit-1],seen) if 1<=exhibit<=len(bank.OFFER) else 'unknown'
         elif re.search(bank.ASK_FEELING,q,re.I):
             topic=bank.remembered(data.get('history',[]))
         elif bank.confidence(q) and topic in ('','storm','fear','height','unknown'):
@@ -159,7 +155,11 @@ def recall(data,engine=None):
             # A short ellipsis picks up her actual last reply. A new concrete
             # subject (e.g. "那报告几点写的") wins over the previous turn.
             contextual=bank.follow(prev,q)
-            if contextual and topic in ('','together','time','missing','house','familiar') and not re.search(r'作证|九点|一起.{0,5}找|不在场|你和我|认识我|记得我|见过|几时死',q):
+            # Short comparisons such as "两次都看到了什么" stay with the
+            # window the witness just identified, not a generic sighting.
+            same_window=(prev==contextual=='night_window' and topic in ('window','sight','night_window')
+                         and re.search(r'两次|看到|看见|几点|each time|both times|how many|what did',q))
+            if same_window or (contextual and topic in ('','together','time','missing','house','familiar') and not re.search(r'作证|九点|一起.{0,5}找|不在场|你和我|认识我|记得我|见过|几时死',q)):
                 topic=bank.gate(contextual,seen)
                 cue=True
             elif not topic and re.search(r'他们.{0,5}(去哪|去哪里|是谁)|where did they go|who were they',q,re.I):
@@ -177,6 +177,20 @@ def recall(data,engine=None):
         if isinstance(k,str) and k in ALL and bank.gate(ALL[k][0],seen)==ALL[k][0]:
             delivered.add(ALL[k][1][0])
     fresh=[line for line in variants if line[0] not in delivered]
+    if not exhibit:
+        # A precise follow-up wins over novelty. For an open follow-up
+        # continue with whatever she has not yet told the player.
+        specific={
+            'sealed_card':(r'拿出|取出|认得|谁的|哪张|whose|recognize|get it out',r'谁缝|缝的|针脚|谁做|谁给|who (?:did|gave|sewed|stitched)'),
+            'corridor':(r'多长|几米|多少米|how long|how many met',r'从哪|怎么量|量的|哪[里儿]量|measure from|how did you measure'),
+            'night_window':(r'同一扇|哪扇|第几扇|站在哪|which window|same window|where were',r'两次.{0,6}看|几点|看到了|看见了|几个人|几具|有啥不同|what did you see|how many|what time|each time'),
+            'study':(r'几个|几人|几位|认出|how many|recognize',r'其他|其余|另外|other three'),
+            'report':(r'什么时候|初检|检查时间|when was|examined',r'谁写|在哪|哪里写|哪间|where did|who wrote'),
+        }
+        if topic in specific:
+            first,second=specific[topic]
+            if re.search(second,q):return topic,[variants[1]]
+            if re.search(first,q):return topic,[variants[0]]
     if topic=='rail':
         why=re.search(r'为什么|为何|为啥|有.{0,3}紧张|怕什么|\bwhy\b',q,re.I)
         what=re.search(r'摸.{0,3}什么|什么东西|几道|几圈|\bwhat\b|how many',q,re.I)
@@ -191,7 +205,7 @@ def recall(data,engine=None):
     if topic=='sight' and re.search(r'是谁|认出|辨认|who were|identify',q):return topic,[variants[1]]
     if not fresh and cue and topic==prev and topic not in ('limits','safe','unknown'):
         return 'limits', [v for v in MEMORY['limits'] if v[0] not in delivered] or MEMORY['limits']
-    if topic in ('watch','arrival','dawn','estimate','search','butler','knock','handles','locked','sight','return_window','voyage','window','control_room','panel','dial','height','passengers','morning_door','keycard','answering','guard_where','boy','drawing','road','second_hand'):
+    if topic in ('watch','arrival','dawn','estimate','search','butler','knock','handles','locked','sight','return_window','voyage','window','control_room','panel','dial','height','passengers','morning_door','keycard','answering','guard_where','boy','drawing','road','second_hand','sealed_card','study','corridor','night_window','report','missing'):
         # A question about an exact time or count still deserves that time
         # even if the first line was heard ten turns ago.
         if not cue and not exhibit and re.search(r'几点|几时|什么时候|几间|几个|几只|哪只|有谁|谁开|几层|what time|when did|how many|which one|who else|who opened',q):
@@ -255,7 +269,8 @@ def unsafe_chat(text):
     return invented_lead(text) or bool(re.search(
         bank.HIDDEN+'|'+bank.BLOCK+
         r'|今天买|我买|我带了|给你带|送给你|我昨天|我今天|糖果|棒棒糖|项链|礼物|纸条|书信|遗失|口袋里|放在桌上|去院子|警察|追赶|警官|日记|退到角落|角落里|藏进|别墅|窗台上|i bought|i brought|letter in|candy|crime scene|地板|门把|表盘|翻转|倒置|颠倒|上提|吸水|旋转|板子|证据|医生|法医|报告|尸体|被害|血迹|坠|目击|死亡|三名|守卫|管家|节制|昨夜|昨晚|时间是|那一晚|房号|九点|十一点|两米|门卡|手电|藏起来'
-        r'|[0-9]|murder|autopsy|upside.down|rotat|hidden passage|guards?|butler|last night|basement|corpse|death|dead bod|secret room|evidence|report|key.?card|temperance|door handle|downstairs|fingerprint|ticket|dials?|footprint|was killed|warehouse|lighthouse|mask off|yesterday|fall from|blotting|panel',
+        r'|初报|验尸|尸身|遗体|死者|二室|第二书房|衣袋|袋口|缝住|针脚|长廊|走廊|二十五米|刻痕|窗框|第二扇|同一扇|板下|板底|挡住|上抬把手|八角馆'
+        r'|[0-9]|murder|autopsy|upside.down|rotat|hidden passage|guards?|butler|last night|basement|corpse|death|dead bod|secret room|evidence|report|key.?card|temperance|door handle|downstairs|fingerprint|ticket|dials?|footprint|was killed|warehouse|lighthouse|mask off|yesterday|fall from|blotting|panel|second study|pocket|corridor|hallway|twenty.five|second window|same window|octagon',
         text,re.I))
 
 # Fallback for only a rejected improvisation. No event or fact is introduced.

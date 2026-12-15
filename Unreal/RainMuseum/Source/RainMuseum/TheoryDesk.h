@@ -15,6 +15,13 @@ struct FTheoryDesk : public TSharedFromThis<FTheoryDesk> {
     bool Active() const{return View!=Page::Outside;}
     float Attention=0;
     TSharedPtr<struct FEastActor> LocalActor;
+    static FString Title(const RainWalk::Instrument& Q);
+    static FString Question(const RainWalk::Instrument& Q);
+    static FString QuestionAt(const RainWalk::Walk& S,const RainWalk::Instrument& Q);
+    static FString Guidance(const RainWalk::Walk& S,const RainWalk::Instrument& Q,bool Location=false);
+    // Walk.seen and the player's book inventory are owned by the save game.
+    // Restore them before the desk so unsupported proof pairs can be rejected.
+    void SaveProgress(FArchive& Ar,RainWalk::Instrument& Q,RainWalk::Walk& S);
     void Open(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,bool Sim=false);
     void Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,float Seconds);
     void Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Instrument& Q,
@@ -40,7 +47,9 @@ private:
     bool bSim=false,bPending=false,bReturn=false,bSubmitted=false,bRewrite=false,bShowHelp=false,bTooLong=false;
     // Each pair has its own notes. A turn changes the pose, never the writer.
     struct FRecord { FString Draft,LastLine; bool Rewrite=false; };
-    FRecord Saved[32];
+    FRecord Saved[RainWalk::Instrument::Slots];
+    int SavedStage=-1;
+    void SyncStage(int Stage);
     FString Draft,Words,PrevLine;
     bool bResumeTyping=false;
     void SaveDraft();
@@ -51,5 +60,5 @@ private:
     RainWalk::Inquiry::Reading Last;
     void ClearEditor(APlayerController* PC);
     void Reply(int Active,RainWalk::Inquiry::Reading Reading);
-    FString Host(const RainWalk::Instrument& Q)const;
+    FString Host(const RainWalk::Walk& S,const RainWalk::Instrument& Q)const;
 };

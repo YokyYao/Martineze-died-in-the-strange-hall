@@ -3,8 +3,8 @@
 namespace Archive {
     const FVector Motor(-6730.,-6200.,-12450.);
     const FVector Bench(1580.,6300.,-12130.);
-    const TCHAR* Cards[]={TEXT("把手"),TEXT("表盘"),TEXT("地板"),TEXT("报告"),TEXT("航行记录")};
-    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven};
+    const TCHAR* Cards[]={TEXT("把手"),TEXT("表盘"),TEXT("地板"),TEXT("报告"),TEXT("航行记录"),TEXT("衣袋门卡"),TEXT("长廊铭牌"),TEXT("夜窗证词")};
+    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight};
     float ViewRatio(){
         FVector2D extent(16,9);
         if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(extent);
@@ -28,6 +28,7 @@ void ARainPlayer::InstallInserts(){
         Comp->SetStaticMesh(Mesh);Comp->RegisterComponent();
         return Comp;
     };
+    QuietCast=part(TEXT("QuietCast"));Traveller=part(TEXT("TravellerTower"));
     Tablet=part(TEXT("ProofTablet"));Section=part(TEXT("ProofSection"));
     Post=part(TEXT("CasePost"));Letter=part(TEXT("Nora"));Pencil=part(TEXT("BlueStub"));
 }
@@ -62,7 +63,14 @@ void ARainPlayer::BindVolume(){
 }
 bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
     auto& R=*Play;auto& S=R.Room;auto& Q=R.Study;
-    if(R.Test>=0||S.target>=0)return false;
+    if(R.Test>=0)return false;
+    if(S.target>=0){
+        if(R.Chapter.Enabled&&S.reading>=0&&FRainInput::Hit(PC,EKeys::N)){
+            R.Chapter.NextLeaf=S.reading==RainWalk::Walk::Caddy?9:S.reading+1;
+            S.finishRead();return true;
+        }
+        return false;
+    }
     auto Hit=[PC](FKey key){return FRainInput::Hit(PC,key);};
     auto Down=[PC](FKey key){return PC->IsInputKeyDown(key);};
     if(Q.offer&&S.survey&&Q.solved){
@@ -107,7 +115,11 @@ bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
         }
         return true;
     }
+    if(R.Chapter.Enabled&&Q.solved&&Q.afterword&&Hit(EKeys::K)){R.Chapter.Jump=true;return true;}
     if(Hit(EKeys::P)&&Q.solved){SetFlight(true,true);return true;}
+    if(S.survey&&Hit(EKeys::G)&&Q.triptych&&Q.needed(S)){
+        R.Chapter.Advice=R.Chapter.Advice>0?0:8.f;return true;
+    }
     if(S.survey&&Q.solved&&Hit(EKeys::B)){Q.beginSummary(S);return true;}
     if(Hit(EKeys::M)||Hit(EKeys::N)){
         R.bClean=R.bHelp=false;
@@ -121,10 +133,13 @@ bool ARainPlayer::WorkbenchKeys(APlayerController* PC,float dt){
         return true;
     }
     bool up=Hit(EKeys::MouseScrollUp),dn=Hit(EKeys::MouseScrollDown);
-    for(int i=0;i<5;i++)if(Hit(Numbers[i])){
-        if(S.survey)Q.mark(S,i);else if(Q.unlocked(S,i+1)){Q.autoRead=false;Q.change(S,i+1);}
+    for(int i=0;i<Q.clueCount();i++)if(Hit(Numbers[i])){
+        if(S.survey)Q.mark(S,i);else if(Q.unlocked(S,i+1)){Q.autoRead=false;Q.change(S,Q.pageFor(i));}
     }
     if(S.notes){
+        if(R.Chapter.Enabled&&Q.solved&&Q.index==8&&(Hit(EKeys::Enter)||Hit(EKeys::E))){
+            Q.autoRead=false;R.Chapter.Jump=true;return true;
+        }
         if(Hit(EKeys::Left)||Hit(EKeys::A)||up){Q.autoRead=false;Q.turnPage(S,-1);}
         if(Hit(EKeys::Right)||Hit(EKeys::D)||Hit(EKeys::E)||Hit(EKeys::LeftMouseButton)||dn){
             Q.autoRead=false;Q.turnPage(S,1);
@@ -168,6 +183,7 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
         bool forward=Q.index>=Q.previous;
         int left=turning&&forward?Q.previous:Q.index;
         int right=turning&&!forward?Q.previous:Q.index;
+        Journal::Ensure(this,D.Reader,left,right);
         if(Binding){
             Binding->SetTextureParameterValue(TEXT("Spread"),Leaves[right]);
             Binding->SetTextureParameterValue(TEXT("Memory"),Leaves[left]);
@@ -188,15 +204,24 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
     float up=Q.lift,arc=Q.heading+push*.113;
     float widen=FMath::Abs(FMath::Cos(Q.body)*FMath::Sin(up)*FMath::Sin(arc)+FMath::Sin(Q.body)*FMath::Cos(up));
     float vertical=FMath::Abs(FMath::Sin(Q.body));
-    float distance=(244.f+139.f*widen*widen+102.f*vertical+push*26.f)/Q.zoom;
+    float distance=(244.f+139.f*widen*widen+154.f*vertical+push*26.f)/Q.zoom;
     distance*=FMath::Max(1.f,aspect/1.87f);
     const FVector view(-FMath::Cos(up)*FMath::Cos(arc),FMath::Cos(up)*FMath::Sin(arc),FMath::Sin(up));
     float attention=RainWalk::fade(D.Desk->Attention);
     distance*=FMath::Lerp(1.f,1.58f*FMath::Clamp(Q.zoom,1.f,2.f),attention);
-    Cam=Bench+view*distance;
-    Look=(Bench+FVector(0,0,-9.4-19.6*vertical)-Cam).Rotation();
-    Look.Yaw+=FMath::RadiansToDegrees(FMath::Atan2(.209f*attention*FMath::Min(1.f,1.78f/aspect),FMath::Max(.55f,float(FMath::Cos(up)))));
-    Fov=53.1f;
+    // The desk is inside a finite workshop. Widen the lens once the dolly
+    // approaches any panel instead of letting it cross the wall at 90/270°.
+    float limit=441.f;
+    if(view.X>.01)limit=FMath::Min(limit,float(180./view.X));
+    if(view.Z>.01)limit=FMath::Min(limit,float(409./view.Z));
+    float dolly=FMath::Min(distance,limit);
+    Cam=Bench+view*dolly;
+    Look=(Bench+FVector(0,0,-9.4+2.6*vertical)-Cam).Rotation();
+    const float width=distance/dolly;
+    const double offset=.209*attention*FMath::Min(1.f,1.78f/aspect)*width;
+    // A local yaw pans along camera-right even at extreme pitch.
+    Look=(Look.Quaternion()*FRotator(0.,FMath::RadiansToDegrees(FMath::Atan(offset)),0.).Quaternion()).Rotator();
+    Fov=FMath::RadiansToDegrees(2.f*FMath::Atan(FMath::Tan(FMath::DegreesToRadians(26.55f))*width));
     // Keep the lens upright while following the same sash around the spindle.
     // The rail spacing and window centre are those of the physical 1:16 model.
     float peek=RainWalk::fade(Q.lean);

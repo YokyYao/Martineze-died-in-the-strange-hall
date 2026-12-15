@@ -60,12 +60,13 @@ class Game(BaseHTTPRequestHandler):
                 if self.path=='/talk':
                     # Newer builds send only the observed bit mask. A legacy
                     # caller may omit it, but a conflicting 'found' never wins.
-                    observed=(int(data['observed'])&31 if 'observed' in data
+                    import deposition
+                    observed=(deposition.observed(data['observed']) if 'observed' in data
                               else 8 if '1.3' in data.get('found',[]) else 0)
                     if not all(isinstance(data.get(k,[]),list) for k in ('heard','history')):return self.send_error(400)
                     data={'id':1,'chapter':1,'scene':'archive','question':str(data['question'])[:188],
                           'found':['1.3'] if observed&8 else [],'observed':observed,
-                          'history':data.get('history',[])[-16:],'gesture':int(data.get('gesture',0))&3,
+                          'history':data.get('history',[])[-deposition.HISTORY_LIMIT:],'gesture':int(data.get('gesture',0))&3,
                           'heard':data.get('heard',[])[-128:],'exhibit':int(data.get('exhibit',0))}
             if self.path=='/voice':
                 wav=(booth.utterance(engine,'1',str(data['en']),int(data.get('pose',-1))) if ARCHIVE

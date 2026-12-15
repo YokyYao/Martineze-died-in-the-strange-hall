@@ -34,6 +34,8 @@ struct Door {
     }
 };
 struct Walk {
+    // The early camera reels deliberately use the empty room from the night before.
+    bool occupied=false;
     Door door[5];
     int held=-1;
     float stepX=0,stepZ=0,facing=0,level=0;
@@ -90,6 +92,11 @@ struct Walk {
     // A keepsake has a physical location and a reading, but no case bit.
     static constexpr int Caddy=5;
     bool collectedLetter=false,searchAgain=false,openLetter=false;
+    bool pocketing()const{return target==Caddy&&withdrawing&&!searchAgain;}
+    // Keep the point of view low until the fingers and page pass the lap.
+    // Only then may the standing camera see back into the box.
+    float putAway()const{return pocketing()?fade(back/.445f):0.f;}
+    float standUp()const{return withdrawing?(pocketing()?fade((back-.376f)/.624f):fade(back)):0.f;}
     int target=-1,thought=-1;float approach=0,back=0;bool withdrawing=false,paperSound=false;
     void finishRead(){
         reading=-1;
@@ -170,6 +177,18 @@ struct Walk {
             }
         }
         if(nearTrim(newX,newZ))return false;
+        if(occupied&&newZ> -1.62f&&newZ<1.92f&&newX> -7.0f&&newX< -3.51f){
+            auto across=[&](float l,float r,float z0){
+                return distance(newX-std::clamp(newX,l,r),newZ-z0)<.354f;
+            };
+            auto along=[&](float x0,float l,float r){
+                return distance(newX-x0,newZ-std::clamp(newZ,l,r))<.346f;
+            };
+            // End the capsules by the hips and head. Their rounded ends
+            // already extend another 35 cm, leaving a step past the boots.
+            if(across(-6.04f,-4.98f,1.34f)||across(-5.28f,-4.17f,-1.035f)||
+               along(-6.25f,-.92f,.18f)||along(-4.17f,-.19f,.78f))return false;
+        }
         for(const Door&g:door)if(g.blocks(newX,newZ))return false;
         return true;
     }
@@ -191,7 +210,7 @@ struct Walk {
             if(dx*sinf(yaw)-dz*cosf(yaw)>.66f*distance(dx,dz))return 5+Caddy;
         }
         if(abs(x+5)<2.19&&z> -3.94&&pitch<-.188f&&ahead(-5,-1.69f,1.935f))return 7;
-        if(!(seen&8)&&ahead(-5.125,3.61,1.616f))return 8;
+        if(!(seen&8)&&(!occupied||z>1.90f)&&ahead(-5.125,3.61,1.616f))return 8;
         if(!(seen&16)&&z< -4&&ahead(-4.721,-5.958,1.689f))return 9;
         return -1;
     }
@@ -208,7 +227,7 @@ struct Walk {
         if(j<0)return;
         if(j<5){approachDoor(j);return;}
         int item=j-5;
-        if((seen&(1<<item))&&item>=3){notes=true;stop();return;}
+        if(item<Caddy&&(seen&(1<<item))&&item>=3){notes=true;stop();return;}
         if(item==Caddy){searchAgain=collectedLetter;openLetter=false;}
         target=item;stop();approach=back=0;withdrawing=false;
     }
@@ -234,7 +253,9 @@ struct Walk {
         swing+=(goal-swing)*(1-expf(-6*dt));
         if(target>=0){
             if(withdrawing){
-                back=sat(back+dt/(target==2?1.03f:.664f));
+                const float prevBack=back;
+                back=sat(back+dt/(pocketing()?1.12f:target==2?1.03f:.664f));
+                if(pocketing()&&prevBack<.204f&&back>=.204f)paperSound=true;
                 if(back>=1){target=-1;back=approach=0;withdrawing=false;stop();}
             }else if(approach<1){
                 float prev=approach;

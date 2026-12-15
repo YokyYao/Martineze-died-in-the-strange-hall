@@ -79,7 +79,21 @@ public:
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Post;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Letter;
     UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Pencil;
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> Inscription;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> QuietCast;
+    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Traveller;
+    UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Examination;
     void InstallInserts();
+    void StartCase(bool Continue);
+    void OpenTitle();
+    void FinishFilm();
+    void StartClosing();
+    bool ChapterTick(float dt);
+    bool ObservationKeys(APlayerController* PC);
+    void ChapterScene(FVector& Eye,FRotator& Aim,float& Lens);
+    void ChapterSave(bool Force);
+    bool ChapterLoad(bool Apply);
+    void VisitSlice();
     void SearchCase(FVector& Eye,FRotator& Look,float& Field);
     void EndReplay(bool Notes);
     FRainRuntime* Play=nullptr;
@@ -96,6 +110,7 @@ class RAINMUSEUM_API ARainHUD : public AHUD
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    bool DrawChapter(ARainPlayer* User,float W,float H);
     void DrawSettings(ARainPlayer* User,float W,float H);
     void Caption(ARainPlayer* User,float W,float H);
     void ReviewText(ARainPlayer* User,float W,float H);

@@ -2,10 +2,10 @@
 #include "CoreMinimal.h"
 
 namespace Journal {
-struct FReadingPart {float Start,End;const TCHAR* Text;};
+struct FReadingPart {float Start,End;const TCHAR* Text;const TCHAR* English;};
 struct FReadingPage {int Offset,Count;float Duration;};
 #include "DiaryText.inl"
-static_assert(UE_ARRAY_COUNT(Pages)==14);
+static_assert(UE_ARRAY_COUNT(Pages)==39);
 
 // Indices are sorted once on load. Each pen movement uploads only the pixels
 // inside the new brush rectangle, never a whole texture every tick.
@@ -22,6 +22,14 @@ struct FReader {
     bool Paused=false,Playing=false,Again=false,HasAudio=false;
     TArray<FColor> Stock,Surface;
     FInkLayer Layers[4];
+    // The first ten existing pages keep their IDs. 10..13 are the physical
+    // sheets and box. The new spreads start at 14.
+    static int LeafVoice(int page){return page<10?page:page+4;}
+    int Segment()const{
+        if(Current<0||Current>=int(UE_ARRAY_COUNT(Pages)))return 0;
+        const auto& Page=Pages[Current];int i=Line();
+        return i<0?Page.Count-1:i-Page.Offset;
+    }
     int Line()const{
         if(Current<0||Current>=int(UE_ARRAY_COUNT(Pages)))return -1;
         const auto& Page=Pages[Current];

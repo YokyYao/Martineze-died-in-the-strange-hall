@@ -124,5 +124,5 @@ void ARainHUD::DrawSettings(ARainPlayer* User,float W,float H){
         User->LocalActor->Status==FEastActor::State::Failed?TEXT("模型未能启动，已切回录音。按 I 重试。"):
         P.actor?TEXT("仅在本机处理交谈和举证。关闭后释放模型。"):TEXT("关闭时仍可打字提问，使用已录对白与本地规则。");
     text(guide,x,H*.829,1.016,dim);
-    text(TEXT("Esc     继续调查"),x,H*.887,1.2,gold);
+    text(User->Play->Chapter.Enabled?TEXT("Esc     返回菜单"):TEXT("Esc     继续调查"),x,H*.887,1.2,gold);
 }

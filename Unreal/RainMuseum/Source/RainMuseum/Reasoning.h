@@ -7,7 +7,9 @@
 
 namespace RainWalk::Inquiry {
 enum Claim : unsigned {
-    Frame=1, Screen=2, Grip=4, Earlier=8, Drop=16, Report=Earlier|Drop, Whole=31
+    Frame=1, Screen=2, Grip=4, Earlier=8, Drop=16, Report=Earlier|Drop, Whole=31,
+    // Local-only observations. The optional reader's wire format stays at 5 bits.
+    Vertical=32, Restored=64, Revealed=128
 };
 enum class Issue {
     New, Unclear, Speculation, Conflict, Pair, Link, Position, Review, Complete
@@ -241,7 +243,7 @@ struct Exchange {
         return usable(pair)&&!contrary&&(known&Frame)&&(known&Screen)&&(known&(pair&1?Grip:Report));
     }
     static unsigned nextClaim(unsigned flags){
-        for(unsigned k:{Grip,Earlier,Drop,Screen,Frame})if(flags&k)return k;
+        for(unsigned k:{Grip,Earlier,Vertical,Drop,Screen,Restored,Revealed,Frame})if(flags&k)return k;
         return 0;
     }
     void guide(Issue next,unsigned ask=0){
@@ -250,8 +252,9 @@ struct Exchange {
         focus=ask;issue=next;
     }
     void explain(std::string_view statement,int pair,bool consistent,Reading model={}){
-        Meaning m=Meaning::interpret(statement,focus);
-        const unsigned request=need(pair);
+        record(Meaning::interpret(statement,focus),need(pair),usable(pair),consistent,model,true);
+    }
+    void record(const Meaning& m,unsigned request,bool validPair,bool consistent,Reading model,bool eitherReport=false){
         ++turns;recent=0;touched=m.subject&request;
         usedReader=model.assisted;
         if(m.evasive){guide(Issue::Speculation,focus);return;}
@@ -259,7 +262,7 @@ struct Exchange {
         // actual line cannot advance, even with a spurious all-positive model.
         unsigned ambiguous=m.plausible&~m.certain;
         unsigned agree=m.certain;
-        if(model.assisted)agree|=(model.support&ambiguous&~model.object);
+        if(model.assisted)agree|=(model.support&Whole&ambiguous&~model.object);
         unsigned bad=m.reject & request;
         contrary&=~m.retract;known&=~m.retract;
         agree&=request&~bad;
@@ -268,18 +271,18 @@ struct Exchange {
         // supplement the less direct physical descriptions above.
         unsigned unclear=model.assisted?(model.object&ambiguous&request):0;
         agree&=~unclear;
-        if(bad&Report)agree&=~Report;
+        if(eitherReport&&(bad&Report))agree&=~Report;
         contrary|=bad;
         contrary&=~agree;
-        if(agree&Report)contrary&=~Report;
+        if(eitherReport&&(agree&Report))contrary&=~Report;
         recent=agree;
         known=(known|agree)&~(bad|unclear);
-        if(!usable(pair)){guide(Issue::Pair);return;}
+        if(!validPair){guide(Issue::Pair);return;}
         if(contrary){guide(Issue::Conflict,nextClaim(contrary));return;}
         if(unclear){guide(Issue::Unclear,nextClaim(unclear));return;}
-        if(connected(pair)&&agree){guide(consistent?Issue::Review:Issue::Position);return;}
         unsigned missing=request&~known;
-        if(known&Report)missing&=~Report;
+        if(eitherReport&&(known&Report))missing&=~Report;
+        if(!missing&&agree){guide(consistent?Issue::Review:Issue::Position);return;}
         unsigned prompt=nextClaim(missing&touched);
         if(!prompt)prompt=nextClaim(missing);
         guide(agree?Issue::Link:Issue::Unclear,prompt);

@@ -15,7 +15,7 @@ void FInkLayer::Load(int Page,TArray<FColor>& Pixels){
         uint8 Stamp=Ink[n].A;
         Ink[n].A=255;
         Pixels[n]=Ink[n];
-        if(Page!=9)Marks[Stamp].Add({n,Ink[n]});
+        if(Page>=6&&Page<=8)Marks[Stamp].Add({n,Ink[n]});
     }
 }
 void FInkLayer::Paint(int Target,TArray<FColor>& Surface,const TArray<FColor>& Stock,UTexture2D* Texture){
@@ -41,17 +41,31 @@ void FInkLayer::Paint(int Target,TArray<FColor>& Surface,const TArray<FColor>& S
         FMemory::Free(Data);delete Region;
     });
 }
+static UTexture2D* NewLeaf(int Page,FReader& F){
+    auto Pixels=F.Stock;
+    FInkLayer Flat;
+    auto& Layer=Page>=6&&Page<=8?F.Layers[Page-6]:Flat;
+    Layer.Load(Page,Pixels);
+    UTexture2D* Tex=UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8,NAME_None,
+        TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Pixels.GetData()),Pixels.Num()*4));
+    if(Tex){Tex->SRGB=true;Tex->NeverStream=true;Tex->UpdateResource();}
+    return Tex;
+}
 static void Bind(ARainPlayer* P,FReader& F){
     if(!Sheet(TEXT("stock.leaf"),F.Stock)){
         UE_LOG(LogTemp,Error,TEXT("RAIN_BOOK stock missing"));
         F.Stock.Init(FColor(222,204,179),Width*Height);
     }
-    for(int Page=6;Page<=9;++Page){
-        auto Pixels=F.Stock;F.Layers[Page-6].Load(Page,Pixels);
-        UTexture2D* Tex=UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8,NAME_None,
-            TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Pixels.GetData()),Pixels.Num()*4));
-        if(Tex){Tex->SRGB=true;Tex->NeverStream=true;Tex->UpdateResource();}
-        P->Leaves.Add(Tex);
+    P->Leaves.SetNum(RainWalk::Instrument::TotalPages);
+    for(int Page:{0,4,6,7,8,9})P->Leaves[Page]=NewLeaf(Page,F);
+}
+static void Ensure(ARainPlayer* P,FReader& F,int A,int B){
+    // Two spreads can be on the mesh simultaneously. Unreferenced leaves
+    // are released instead of keeping an entire stack of 12 MB textures.
+    for(int i=10;i<P->Leaves.Num();i++){
+        if(i==A||i==B){
+            if(!P->Leaves[i])P->Leaves[i]=NewLeaf(i,F);
+        }else P->Leaves[i]=nullptr;
     }
 }
 }
@@ -78,13 +92,21 @@ void ARainPlayer::ReadEntry(float dt){
     using namespace Journal;
     auto& D=*Play;auto& S=D.Room;auto& Q=D.Study;auto& Read=D.Reader;
     // The two loose sheets have their own wording, distinct from Tower's notes.
-    int Target=S.notes?Q.index:S.reading==3?10:S.reading==4?11:S.reading==RainWalk::Walk::Caddy?(S.searchAgain?13:12):-1;
+    const auto& Ch=D.Chapter;
+    int Target=S.notes?FReader::LeafVoice(Q.index):S.reading==3?10:S.reading==4?11:S.reading==RainWalk::Walk::Caddy?(S.searchAgain?13:12):-1;
+    if(Ch.Enabled){
+        if(Ch.film())Target=Ch.filmIndex();
+        else if(Ch.menu())Target=-1;
+        else if(Ch.Look.at>=0)Target=Ch.Look.noted&&!Ch.Look.returning?RainWalk::Observations::audio(Ch.Look.at):-1;
+        else if(S.target>=0&&S.target<3&&!S.withdrawing&&S.approach>=.712f)Target=32+S.target;
+        else if(S.target<0&&!S.survey&&!S.notes&&!D.bAerial&&Ch.Cue>=0&&!(Interview&&Interview->InConversation()))Target=Ch.Cue;
+    }
     if(Target!=Read.Current||Read.Again){
         bool Again=Read.Again;Read.Again=false;
         StopEntry();
         if(Target<0||Target>=int(UE_ARRAY_COUNT(Pages)))return;
         Read.Current=Target;
-        Read.Delay=Again?.01f:S.notes?(Q.leaf<1?.538f:.298f):.08f;
+        Read.Delay=Again?.01f:Ch.film()?.31f:S.notes?(Q.leaf<1?.538f:.298f):.08f;
         // Guided read-through and explicit replay animate the strokes. When
         // browsing back to a finished spread, show the full page immediately.
         if((Q.autoRead||Again)&&Target>=6&&Target<=8&&Leaves.IsValidIndex(Target)){
@@ -98,6 +120,9 @@ void ARainPlayer::ReadEntry(float dt){
         Read.Delay-=dt;
         if(Read.Delay>0)return;
         Read.Time=0;Read.Playing=true;
+#if !UE_BUILD_SHIPPING
+        if(D.bVisit)UE_LOG(LogTemp,Display,TEXT("VISIT_FOLIO %d %d %.5f"),D.VisitFrame,Target,Page.Duration);
+#endif
         if(!D.bSilent&&DialogueGain()>.001f){
             TArray<uint8> Wave;
             FString File=FPaths::ProjectContentDir()/TEXT("Archive/Recall")/FString::Printf(TEXT("folio%02d.voice"),Target);
@@ -138,7 +163,7 @@ void ARainPlayer::ReadEntry(float dt){
         Read.Still+=dt;
         if(Read.Still>.974f){
             if(Target<8)Q.change(S,Target+1);
-            else Q.autoRead=false;
+            else {Q.autoRead=false;if(D.Chapter.Enabled&&!D.Chapter.Completed)D.Chapter.Jump=true;}
         }
     }
 }
@@ -153,7 +178,7 @@ void ARainHUD::Caption(ARainPlayer* User,float W,float H){
     float w=0,h=0,size=1.286f*k;
     GetTextSize(Words,w,h,Font,size);
     if(w>W*.877f){size*=W*.877f/w;GetTextSize(Words,w,h,Font,size);}
-    float y=H-(R.Current>=10?73.f:88.f)*k;
+    float y=H-(R.Current>=10&&R.Current<14?73.f:91.f)*k;
     DrawRect(bar,(W-w)*.5f-29*k,y-h*.5f-10*k,w+58*k,h+20*k);
     DrawLine((W-w)*.5f-13*k,y-h*.5f,(W-w)*.5f-13*k,y+h*.5f,FLinearColor(.86,.47,.15),2*k);
     DrawText(Words,text,(W-w)*.5f,y-h*.5f,Font,size);

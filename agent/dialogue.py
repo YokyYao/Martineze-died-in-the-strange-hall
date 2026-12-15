@@ -30,6 +30,8 @@ def pack(data):
     if n>=5:keys+=['late','bond']
     keys.extend(v for v in p['facts'] if v in got and v[0].isdigit() and int(v.split('.')[0])<=n)
     facts={k:p['facts'][k] for k in keys}
+    if archive and '1.3' in facts:
+        facts['1.3']={'reply':'从九点半起，我和塔一直在酒店找节制。今晨医生在第二书房写下初报，纸上的时段指的是昨夜。'}
     q=clean(data['question'])
     if not q:raise ValueError('空问题')
     me=p['name']+('，真名'+p['real'] if n>=5 else '，你暂时想不起本名，也不确定过去的人际关系')
@@ -38,7 +40,7 @@ def pack(data):
     now='你们在八角馆长桌旁，海浪和雨打在窗上。' if n==0 else '这是一段当面交谈的回忆，眼前依旧是八角馆的雨夜。'
     role=ROLES[who]
     if archive:
-        now='你们身在东岛巨人馆门厅内，你和塔正站在一起，刚才一起找过失踪的节制。'
+        now='东岛巨人馆门厅，清晨。六点二十管家已经开门。你和塔昨晚曾一起找过节制，今早才进馆。你知道第二书房有四名死者。此刻不再四处找人。案情只由你已核对过的证词回答，不在闲谈中提及。'
         role='你在门厅左边的黑钢墙和罗盘前，戴深色礼帽、金面具和黑皮手套，穿浅色长外套。你习惯观察建筑线条，关切塔却不愿被看穿。先回答眼前的人问了什么，只讲你亲历的细节。不会描述任何案件的解法。家人身份还不明确，不要猜测，不会忽然换个地点。'
         activity=('我在看墙上的罗盘。','我刚才用指尖摸了摸黄铜扶手上的两道细槽。','我刚才沿着罗盘前的那面墙走了几步。','我刚刚托着下巴，想起餐桌对面的小男孩。')
         role+='只在对方问起你刚才的动作时提起这件事。'+activity[int(data.get('gesture',0))&3]

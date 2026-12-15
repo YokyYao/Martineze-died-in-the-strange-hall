@@ -16,6 +16,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
+#include "Serialization/Archive.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Sound/SoundWaveProcedural.h"
@@ -50,7 +51,7 @@ void URainInterview::Controls(bool FreeCursor){
 }
 void URainInterview::Enter(int seen,bool bSim){
     if(!IsValid(Actor)||!Actor->Ready()||Listening())return;
-    SceneSeen=seen;bSimulated=bSim;RecentGesture=Actor->RecentGesture;
+    SceneSeen=seen&((1<<ExhibitCount)-1);bSimulated=bSim;RecentGesture=Actor->RecentGesture;
     Time=0;Hover=-1;Choice=0;Guard=.04f;Line=-1;
     bUnavailable=false;bExhibits=bHistory=false;State=EBeat::Choose;Buttons.Reset();
     Controls(true);
@@ -61,7 +62,7 @@ void URainInterview::DropEditor(){
 }
 void URainInterview::Leave(){
     Turn++;DropEditor();
-    bHistory=bExhibits=bHaveText=false;Link=Exhibit=0;NextMemory.Reset();TextZh.Reset();TextEn.Reset();
+    bHistory=bExhibits=bHaveText=false;Link=Exhibit=0;PendingMenu=-1;NextMemory.Reset();TextZh.Reset();TextEn.Reset();
     BufferedWave.Empty();BufferedZh.Reset();BufferedEn.Reset();bNoReply=false;
     if(IsValid(Actor)&&Actor->Voice)Actor->Voice->Stop();
     Speech=nullptr;AudioEnvelope.Reset();SpeechMotion.Reset();Line=-1;Time=0;
@@ -137,6 +138,7 @@ void URainInterview::PlayLine(int Index){
 }
 void URainInterview::MenuAction(int Pick){
     if(State!=EBeat::Choose)return;
+    if(Pick>6)return;
     if(Pick==5||Pick==6){ShowRecords(Pick==6);return;}
     if(Pick<0||Pick==4){Leave();return;}
     if(Pick==3){OpenEditor();return;}
@@ -145,6 +147,7 @@ void URainInterview::MenuAction(int Pick){
     PlayLine(Option(Pick));
 }
 void URainInterview::FreeQuestion(const FString& text,int Show){
+    if(Show<0||Show>ExhibitCount||(Show&&!(SceneSeen&(1<<(Show-1)))))return;
     if(text.IsEmpty()){State=EBeat::Choose;return;}
     Question=text.Left(188);bUnavailable=false;bHaveText=false;WaitingForVoice=0;
     Link=0;Exhibit=Show;NextMemory.Reset();TextZh.Reset();TextEn.Reset();
@@ -201,7 +204,7 @@ void URainInterview::AskWitness(int Active){
     TArray<TSharedPtr<FJsonValue>> Stamps;
     for(const auto& Key:Heard)Stamps.Add(MakeShared<FJsonValueString>(Key));
     J->SetArrayField(TEXT("heard"),Stamps);
-    for(int h=FMath::Max(0,History.Num()-16);h<History.Num();h++){
+    for(int h=FMath::Max(0,History.Num()-HistoryLimit);h<History.Num();h++){
         const auto& Item=History[h];
         TArray<TSharedPtr<FJsonValue>> Pair={MakeShared<FJsonValueString>(Item.Key),MakeShared<FJsonValueString>(Item.Value)};
         Log.Add(MakeShared<FJsonValueArray>(Pair));
@@ -244,15 +247,18 @@ void URainInterview::AskWitness(int Active){
             else LivePose=13;
         }
         FString Key,Source;
-        TextZh=Zh;TextEn=En;bHaveText=true;WaitingForVoice=0;
-        if(Answer->TryGetStringField(TEXT("mode"),Source)&&Source==TEXT("memory")&&
-           Answer->TryGetStringField(TEXT("token"),Key)&&Key.Len()<=48){
-            ResolveRecall(Key,Zh,En);
-            if(!NextMemory.IsEmpty()){
-                if(LivePose==13)LivePose=PerformanceOf(Key);
-                for(const auto& Beat:Replies)if(Key==Beat.Id&&Cached(Zh,En,Beat.File))return;
-            }
+        Answer->TryGetStringField(TEXT("mode"),Source);
+        if(Source==TEXT("memory")){
+            if(Answer->TryGetStringField(TEXT("token"),Key)&&Key.Len()<=48)ResolveRecall(Key,Zh,En);
+            // Old local workers may still know five exhibits or an earlier
+            // timeline. Never speak or quote an unmatched testimony.
+            if(NextMemory.IsEmpty()||(Exhibit&&Link!=Exhibit)){AnswerFailed();return;}
+            if(LivePose==13)LivePose=PerformanceOf(Key);
+        }else if(Exhibit||(Source!=TEXT("local")&&Source!=TEXT("record"))){
+            AnswerFailed();return;
         }
+        TextZh=Zh;TextEn=En;bHaveText=true;WaitingForVoice=0;
+        if(!NextMemory.IsEmpty())for(const auto& Beat:Replies)if(Key==Beat.Id&&Cached(Zh,En,Beat.File))return;
         ListenForAnswer(Zh,En);
     };
     if(!Player->LocalActor->Request(TEXT("/talk"),J,39.f,AnswerText)&&Waiting())AnswerFailed();
@@ -456,14 +462,14 @@ void URainInterview::Advance(float dt){
                 return;
             }
             if(bExhibits){
-                const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
-                for(int i=0;i<5;i++)if(Hit(Digits[i])){Present(i+1);return;}
+                const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight};
+                for(int i=0;i<ExhibitCount;i++)if(Hit(Digits[i])){Present(i+1);return;}
                 int Dir=(Hit(EKeys::Down)||Hit(EKeys::S))-(Hit(EKeys::Up)||Hit(EKeys::W));
-                if(Dir)for(int i=0;i<5;i++){
-                    RecordChoice=(RecordChoice+5+Dir)%5;
+                if(Dir)for(int i=0;i<ExhibitCount;i++){
+                    RecordChoice=(RecordChoice+ExhibitCount+Dir)%ExhibitCount;
                     if(SceneSeen&(1<<RecordChoice))break;
                 }
-                if(Hit(EKeys::LeftMouseButton)&&Hover>=0){if(Hover==5){bExhibits=false;Guard=.1f;}else Present(Hover+1);}
+                if(Hit(EKeys::LeftMouseButton)&&Hover>=0){if(Hover==ExhibitCount){bExhibits=false;Guard=.1f;}else Present(Hover+1);}
                 else if(Hit(EKeys::Enter)||Hit(EKeys::SpaceBar)||Hit(EKeys::E))Present(RecordChoice+1);
                 return;
             }
@@ -490,8 +496,20 @@ void URainInterview::Advance(float dt){
     if(IsValid(Actor)&&Actor->Voice)Actor->Voice->Stop();
     Speech=nullptr;
     if(State==EBeat::OwnLine){FinishOwnLine();return;}
-    if(State==EBeat::Question){PlayLine(Line+1);return;}
+    if(State==EBeat::Question){
+        if(Line==10){
+            // Island_11 is from the later Octagon scene. Use the same on-site
+            // doctor's report here as free questions and the notebook.
+            PendingMenu=Line;Line=-1;State=EBeat::Thinking;
+            if(!OfflineBeat())Written(TEXT("让我再看一眼初报。"),TEXT("Let me look at the first report again."));
+        }else PlayLine(Line+1);
+        return;
+    }
     RecordExchange();
+    if(PendingMenu>=0){
+        Answered|=RainWalk::Conversation::flag(PendingMenu);
+        PendingMenu=-1;
+    }
     if(!bUnavailable){
         if(RainWalk::Conversation::answer(Line)){
             Answered|=RainWalk::Conversation::flag(Line-1);
@@ -584,22 +602,22 @@ void URainInterview::Draw(ARainHUD* Hud,float W,float H){
             return;
         }
         if(bExhibits){
-            y=H*.336f;
+            y=H*.259f;
             label(TEXT("递给她看"),x,y-91*sc,1.72f,paper);
             label(TEXT("选一页你写下的手记"),x,y-49*sc,1.05f,dim);
             Hud->DrawLine(x,y-16*sc,x+61*sc,y-16*sc,gold,1.15f*sc);
-            for(int n=0;n<5;n++){
-                float top=y+pad*n*.884f;
+            for(int n=0;n<ExhibitCount;n++){
+                float top=y+pad*n*.833f;
                 bool seen=(SceneSeen&(1<<n))!=0,lit=seen&&(Hover>=0?Hover:RecordChoice)==n;
-                Buttons.Emplace(FVector2D(x-sc*25,top-6*sc),FVector2D(W*.966,top+pad*.744f));
+                Buttons.Emplace(FVector2D(x-sc*25,top-5*sc),FVector2D(W*.966,top+pad*.73f));
                 if(lit)Hud->DrawLine(x-13*sc,top+5*sc,x-13*sc,top+32*sc,gold,2.14f*sc);
                 FLinearColor tint=seen?lit?gold:paper:FLinearColor(.35f,.40f,.42f,.84f*K);
                 label(FString::FromInt(n+1),x,top+6*sc,1.01f,seen?gold:tint);
                 label(seen?Leaves[n]:TEXT("尚未记录"),x+45*sc,top+3*sc,1.25f,tint);
                 if(!Testimony[n].IsEmpty())label(TEXT("已谈过"),x+240*sc,top+8*sc,.94f,dim);
             }
-            Buttons.Emplace(FVector2D(x-sc*25,y+269*sc),FVector2D(W*.966,y+318*sc));
-            label(TEXT("Esc        收起手记"),x,y+282*sc,1.05f,dim);
+            Buttons.Emplace(FVector2D(x-sc*25,y+399*sc),FVector2D(W*.966,y+448*sc));
+            label(TEXT("Esc        收起手记"),x,y+412*sc,1.05f,dim);
             return;
         }
         float ChipX=x+176*sc,ChipY=y-78*sc;

@@ -71,7 +71,10 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
         TransitKey->SetVisibility(active);
         TransitRim->SetVisibility(active);
     }
-    D.Visible(TEXT("SM_CabinTower"),active&&!inside);
+    bool portrait=D.Chapter.Mode==FEastChapter::Opening&&D.Chapter.Shot==1;
+    const bool dressed=D.Chapter.Enabled&&Traveller&&Traveller->GetStaticMesh();
+    if(Traveller)Traveller->SetVisibility(dressed&&active&&(!inside||portrait));
+    D.Visible(TEXT("SM_CabinTower"),!dressed&&active&&!inside);
     // Drops outside the carriage are drawn on the glazing in its local texture space.
     D.Visible(TEXT("SM_Rain"),!inside);
     D.Visible(TEXT("RainLoop"),!inside);
@@ -97,7 +100,14 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
     FVector tower(-42.7,-53.6,-194.83);
     float frame=Q.frameGuest(t);
     D.Place(TEXT("SM_CabinTower"),point(tower),rot*FRotator(0,-141.+64.*frame+41.*Q.blend(t,8.31f,15.97f),.81*FMath::Sin(1.54*t)).Quaternion());
-    int line=Q.line(t);
+    if(dressed){
+        // The actor stands in saloon space. The suspended cabin has its own
+        // pitch and sway, so a second rocking transform would slide his feet.
+        double pivot=43.+9.1*frame+3.3*FMath::Sin(.71*t);
+        auto torso=FRotator(-.32+.23*FMath::Cos(1.72*t),pivot,.15*FMath::Sin(1.44*t)).Quaternion();
+        Traveller->SetWorldLocationAndRotation(point(tower),rot*torso);
+    }
+    int line=D.Chapter.film()||D.Chapter.menu()?-1:Q.line(t);
     if(IsValid(Guest)&&Guest->Ready()){
         bool her=line==41||line==43;
         float at=line>=40?t-Q.Start[line-40]:0.f;
@@ -108,6 +118,24 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
         Guest->SetActorLocationAndRotation(point(p),rot*a);
     }
     if(!inside)return;
+    if(D.Chapter.Mode==FEastChapter::Opening&&(D.Chapter.Shot==2||(portrait&&dressed))){
+        int index=Journal::Pages[35].Offset+D.Chapter.Shot;
+        auto& phrase=Journal::VoiceLines[index];
+        double u=RainWalk::fade((D.Reader.Time-phrase.Start)/(phrase.End-phrase.Start));
+        FVector target;
+        if(portrait){
+            target=Traveller->GetComponentTransform().TransformPosition(FVector(14.46,.006,169.04));
+            Cam=point(FVector(68.1-7.6*u,-2.9+18.6*u,-24.4-3.4*u));
+        }else{
+            target=Guest&&Guest->Ready()?Guest->LookAt():point(FVector(33.,47.,-29.));
+            Cam=point(FVector(-47.7+6.16*u,-44.01-9.24*u,-25.6+.43*FMath::Sin(2.333*t)));
+        }
+        D.FocusPlane=FVector::Distance(target,Cam)-1.24f;D.BlurFraction=.0068f;
+        Look=(target-Cam-FVector(0.,0.,portrait?7.61:6.26)).Rotation();
+        Look.Yaw+=portrait?4.1:-5.6;Look.Roll=.39*Q.sway(t);
+        Fov=portrait?60.7f-3.f*u:48.7f+2.06f*u;
+        return;
+    }
     float yaw=Q.dragging?Q.yaw:Q.bearing(t);
     float pitch=Q.dragging?Q.tilt:Q.elevation(t);
     float step=Q.blend(t,15.56f,18.16f);

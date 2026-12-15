@@ -3,6 +3,8 @@
 *.png binary
 *.leaf binary
 *.voice binary
+*.keys binary
+*.type binary
 *.sh text eol=lf
 *.command text eol=lf
 *.py text eol=lf

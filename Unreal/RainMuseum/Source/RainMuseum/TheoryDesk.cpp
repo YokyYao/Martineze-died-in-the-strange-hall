@@ -12,18 +12,24 @@
 #include "Widgets/Layout/SBox.h"
 #include "Styling/CoreStyle.h"
 #include "EastActor.h"
+#include "Serialization/Archive.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
 namespace Ledger {
 using namespace RainWalk::Inquiry;
-const TCHAR* Cards[]={TEXT("大门把手"),TEXT("门厅表盘"),TEXT("书房地板"),TEXT("检查报告"),TEXT("航行记录")};
+const TCHAR* Cards[]={TEXT("大门把手"),TEXT("门厅表盘"),TEXT("地板痕迹"),TEXT("验尸初报"),
+    TEXT("航行记录"),TEXT("衣袋门卡"),TEXT("长廊铭牌"),TEXT("夜窗证词")};
 const TCHAR* Record[]={
     TEXT("把手在门的正中。那晚两人一起试过，左右两边都压不动。"),
     TEXT("八只表盘并排，只有第四只还在走。"),
-    TEXT("板的四边留有擦痕。昨夜站在窗外，屋里没看见人。"),
-    TEXT("推定时间在晚九点四十五至十一点之间。报告写着高处坠落。"),
-    TEXT("几班船都在中心岛换乘。船票只写下了航程。")};
+    TEXT("吸水板四边留有擦痕。天花板和地板一样黑。"),
+    TEXT("初报写着高处坠落，推定在昨晚九点四十五至十一点之间。"),
+    TEXT("几班船都在中心岛换乘。船票只写下了航程。"),
+    TEXT("第二书房里，节制的门卡还在自己的衣袋里。袋口已经缝住了。"),
+    TEXT("从第一书房对面的刻度量起，长廊东西两端相距二十五米。"),
+    TEXT("昨夜十一点二十，今晨六点二十。两次都在第二扇窗外，只有今早看见了人。")};
+static_assert(UE_ARRAY_COUNT(Cards)==RainWalk::Instrument::Clues&&UE_ARRAY_COUNT(Record)==UE_ARRAY_COUNT(Cards));
 struct Layout {
     float W,H,K,X,Y,Wide,High;
     Layout(float Width,float Height):W(Width),H(Height){
@@ -31,15 +37,144 @@ struct Layout {
         X=W-637*K;Y=(H-700*K)*.5f;Wide=586*K;High=700*K;
     }
 };
-FString Retell(int pair,unsigned bits){
+FString Retell(const RainWalk::Instrument& Q){
+    const unsigned bits=Q.argument.known;
     TArray<FString> rows;
+    if(bits&Vertical)rows.Add(TEXT("长廊竖起"));
     if(bits&Frame)rows.Add(TEXT("馆内上下对调"));
     if(bits&Screen)rows.Add(TEXT("板材遮住了人"));
-    if(pair&1){if(bits&Grip)rows.Add(TEXT("把手要反向用力"));}
+    if(bits&Restored)rows.Add(TEXT("板随馆复位"));
+    if(bits&Revealed)rows.Add(TEXT("人重新可见"));
+    if(Q.picked&1){if(bits&Grip)rows.Add(TEXT("把手要反向用力"));}
     else if(bits&Earlier)rows.Add(TEXT("事发在夜访之前"));
     else if(bits&Drop)rows.Add(TEXT("通道给出了落差"));
     return FString::Join(rows,TEXT("  ·  "));
 }
+}
+FString FTheoryDesk::Title(const RainWalk::Instrument& Q){
+    if(!Q.triptych)return TEXT("复原陈述");
+    switch(Q.stage){
+        case 0:return TEXT("01 / 03    落差");
+        case 1:return TEXT("02 / 03    大门");
+        case 2:return TEXT("03 / 03    夜窗");
+        default:return TEXT("03 / 03    复原完成");
+    }
+}
+FString FTheoryDesk::Question(const RainWalk::Instrument& Q){
+    if(!Q.triptych)return TEXT("昨夜，窗前究竟发生了什么？");
+    switch(Q.stage){
+        case 0:return TEXT("巨人馆只有一层。高处坠落的落差从哪里来？");
+        case 1:return TEXT("昨晚我和恋人都压过把手。为什么门纹丝不动？");
+        case 2:return TEXT("同一扇窗，为什么昨夜看不见人，今晨却看得见？");
+        default:return TEXT("从事发到清晨，馆里发生的变化已经连起来了。");
+    }
+}
+FString FTheoryDesk::QuestionAt(const RainWalk::Walk& S,const RainWalk::Instrument& Q){
+    if(Q.triptych&&Q.stage==0&&!(S.seen&8)){
+        if(!(S.seen&32))return TEXT("昨晚还空着的房间里，躺着谁？");
+        return TEXT("这四个人出事时，我们已经来过了吗？");
+    }
+    return Question(Q);
+}
+FString FTheoryDesk::Guidance(const RainWalk::Walk& S,const RainWalk::Instrument& Q,bool Location){
+    using Check=RainWalk::Instrument::Check;
+    if(Q.solved)return TEXT("复原已确认。    P   回看当夜      B   翻开复盘手记");
+    const int missing=Q.needed(S);
+    if(missing&&!Location){
+        if(missing&8)return TEXT("再去现场看看。有人或许已经检查过那间书房。    G   指引");
+        if(missing&64)return TEXT("要判断这个高度是否可能，得有一份实测的尺寸。    G   指引");
+        if(missing&1)return TEXT("昨晚，你们两个人都做了同一个动作。    G   指引");
+        if(missing&32)return TEXT("谁保管着门卡？他随身带着什么？    G   指引");
+        if(missing&4)return TEXT("还需要一处贴近地面才能看清的痕迹。    G   指引");
+        return TEXT("能不能确认两次观察时站的位置？    G   指引");
+    }
+    if(missing&8)return TEXT("去第二书房靠海一侧看看。    M   回到现场后按 G 辨认方向");
+    if(missing&64)return TEXT("还缺长廊的实测记录。看看第一书房对面的墙。");
+    if(missing&1)return TEXT("落差已确认。回到大门，仔细看看把手。");
+    if(missing&32)return TEXT("落差已确认。还要查看第二书房里节制的衣袋。");
+    if(missing&4)return TEXT("大门已确认。还缺第二书房的地板痕迹。");
+    if(missing&128)return TEXT("大门已确认。去第三书房看看朝海的窗框。");
+    const auto state=Q.assess(S);
+    if(state==Check::Busy)return TEXT("等模型停稳。刚才的陈述还在。");
+    if(state==Check::Review)return TEXT("理由与模型吻合。    E   核对并确认本题");
+    if(state==Check::Inconsistent)return TEXT("已记下理由。再摆一次模型，让它与你说的那一刻吻合。");
+    if(state==Check::Evidence)return TEXT("这组手记还不够。换一页，或按 E 打开笔录，再按 G 看提示。");
+    if(state==Check::Explain)return Q.argument.turns?TEXT("已保留这组笔录。    E   接着说"):TEXT("已选两份手记。    E   陈述理由");
+    if(Q.triptych&&Q.stage==1&&!Q.picked)return TEXT("落差已确认。现在摆出昨晚试门时的样子，再选两份手记。");
+    if(Q.triptych&&Q.stage==2&&!Q.picked)return TEXT("大门已确认。比较昨夜与今晨，最后把模型停在今晨。");
+    return TEXT("选出两份能互相印证的手记，再按 E 说明理由。");
+}
+void FTheoryDesk::SyncStage(int Stage){
+    if(SavedStage==Stage)return;
+    SavedStage=Stage;
+    for(auto& Item:Saved)Item={};
+    Draft.Reset();PrevLine.Reset();Words.Reset();Last={};bRewrite=false;
+}
+
+void FTheoryDesk::SaveProgress(FArchive& Ar,RainWalk::Instrument& Q,RainWalk::Walk& S){
+    using Rig=RainWalk::Instrument;
+    using Puzzle=RainWalk::Inquiry::Triptych;
+    using Issue=RainWalk::Inquiry::Issue;
+    const bool load=Ar.IsLoading();
+    if(!load){
+        SyncStage(Q.stage);
+        if(Active())Store();
+    }
+    // Resolve an in-flight rotation to its selected stop. Do not serialize any
+    // transient Slate widgets, gameplay camera, or pending reader callbacks.
+    int dial=Q.dial(S);
+    bool upper=Q.board>0;
+    Ar<<Q.stage<<Q.picked<<Q.first<<dial<<upper<<Q.offer;
+    for(auto& mask:Q.accepted)Ar<<mask;
+    if(Ar.IsError())return;
+    if(load){
+        if(Q.stage<0||Q.stage>Puzzle::Finished||dial<0||dial>3||
+           Q.picked<0||Q.picked>=256||Rig::Pop(Q.picked)>2||(Q.picked&~S.seen)||
+           (Q.picked?(Q.first<0||Q.first>=Rig::Clues||!(Q.picked&(1<<Q.first))):Q.first!=-1)){
+            Ar.SetError();return;
+        }
+        for(int i=0;i<3;i++){
+            const int mask=Q.accepted[i];
+            if(i<Q.stage?(!Puzzle::usable(i,mask)||((mask|Puzzle::required(i))&~S.seen)!=0):mask!=0){
+                Ar.SetError();return;
+            }
+        }
+        if((Q.stage==Puzzle::Finished&&Q.picked!=Q.accepted[2])||(Q.offer&&Q.stage!=Puzzle::Finished)){
+            Ar.SetError();return;
+        }
+        ++Sequence;bPending=false;SavedStage=-1;SyncStage(Q.stage);
+        Q.beginTriptych();Q.solved=Q.stage==Puzzle::Finished;
+        Q.source=Q.body=S.goal=S.swing=float(dial)*RainWalk::circleHalf*.5f;
+        Q.stroke=1;Q.dz=0;
+        Q.board=(dial==2||((dial&1)&&upper))?Rig::stopAt:-Rig::stopAt;
+        Q.poseDirty=true;++Q.revision;Q.lastSeen=S.seen;Q.feedback=Rig::Check::Neutral;
+        Q.argument={};
+        for(auto& item:Q.records)item={};
+    }
+    for(int i=1;i<Rig::Slots;++i){
+        auto& a=i==Rig::slot(Q.picked)?Q.argument:Q.records[i];
+        auto& entry=Saved[i];
+        bool used=a.turns>0||!entry.Draft.IsEmpty()||!entry.LastLine.IsEmpty();
+        Ar<<used;
+        if(Ar.IsError())return;
+        if(!used)continue;
+        int issue=int(a.issue);
+        Ar<<a.known<<a.contrary<<a.focus<<a.recent<<a.touched<<a.turns<<a.followups<<issue<<a.usedReader;
+        // Reject invalid exchanges before admitting their text into the desk.
+        if(load){
+            if(Ar.IsError()||issue<0||issue>int(Issue::Complete)||a.turns<0||a.turns>100000||
+               a.followups<0||a.followups>2||((a.known|a.contrary|a.focus|a.recent|a.touched)&~255u)){
+                Ar.SetError();return;
+            }
+            a.issue=Issue(issue);
+        }
+        FString draft=entry.Draft.Left(4096);
+        Ar<<draft<<entry.LastLine<<entry.Rewrite;
+        if(load){
+            if(Ar.IsError()||draft.Len()>4096||entry.LastLine.Len()>340){Ar.SetError();return;}
+            entry.Draft=MoveTemp(draft);
+        }
+    }
 }
 bool FTheoryDesk::Turning(const RainWalk::Walk& S,const RainWalk::Instrument& Q)const{
     return Q.prepared(S)==RainWalk::Instrument::Check::Busy;
@@ -53,7 +188,7 @@ void FTheoryDesk::SaveDraft(){
 }
 void FTheoryDesk::Store(){
     SaveDraft();
-    if(Selection>0&&Selection<32)Saved[Selection]={Draft,PrevLine,bRewrite};
+    if(int i=RainWalk::Instrument::slot(Selection))Saved[i]={Draft,PrevLine,bRewrite};
 }
 void FTheoryDesk::ClearEditor(APlayerController* PC){
     View=Page::Notes;
@@ -72,12 +207,14 @@ void FTheoryDesk::Exit(APlayerController* PC){
     bTooLong=false;Guard=.116f;
 }
 void FTheoryDesk::Open(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instrument& Q,bool Sim){
+    if(Q.triptych&&Q.solved){Q.offer=true;return;}
     if(Q.prepared(S)!=RainWalk::Instrument::Check::Explain){
         Q.feedback=Q.prepared(S);Q.soundTick=true;return;
     }
     if(Active())Exit(PC);
+    SyncStage(Q.stage);
     if(Selection!=Q.picked){Last={};}
-    const auto& Record=Saved[Q.picked];
+    const auto& Record=Saved[RainWalk::Instrument::slot(Q.picked)];
     Draft=Record.Draft;PrevLine=Record.LastLine;bRewrite=Record.Rewrite;
     if(!Sim)if(auto UI=FRainInput::For(PC))UI->Mode(PC,true,nullptr,true);
     bSim=Sim;Revision=Q.revision;Selection=Q.picked;Orientation=Q.dial(S);
@@ -137,7 +274,7 @@ void FTheoryDesk::Speak(const FString& Statement,const RainWalk::Instrument& Q,b
     if(Offline||!LocalActor||!LocalActor->Enabled()){Reply(ActiveTurn,{});return;}
     auto Object=MakeShared<FJsonObject>();
     Object->SetStringField(TEXT("statement"),Words);
-    Object->SetNumberField(TEXT("focus"),bRewrite?0:Q.argument.focus);
+    Object->SetNumberField(TEXT("focus"),bRewrite?0:(Q.argument.focus&RainWalk::Inquiry::Whole));
     const TWeakPtr<FTheoryDesk> Weak=AsShared();
     auto OnReading=[Weak,ActiveTurn](const FEastReply& R){
         auto P=Weak.Pin();
@@ -178,8 +315,12 @@ void FTheoryDesk::Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instr
     if(View==Page::Reading){
         const double Elapsed=FPlatformTime::Seconds()-ReadingStarted;
         if(!bPending&&Elapsed>.92){
-            const auto Local=RainWalk::Inquiry::Meaning::interpret(TCHAR_TO_UTF8(*Words),bRewrite?0:Q.argument.focus);
-            const unsigned SoftOnly=(Local.plausible&~Local.certain)&RainWalk::Inquiry::Exchange::need(Q.picked);
+            using namespace RainWalk::Inquiry;
+            const unsigned Focus=bRewrite?0:Q.argument.focus;
+            auto Local=Q.triptych?Triptych::interpret(TCHAR_TO_UTF8(*Words),Q.stage,Focus,bRewrite?0:Q.argument.known):
+                Meaning::interpret(TCHAR_TO_UTF8(*Words),Focus);
+            const unsigned Request=Q.triptych?Triptych::need(Q.stage,Q.picked):Exchange::need(Q.picked);
+            const unsigned SoftOnly=(Local.plausible&~Local.certain)&Request;
             if(Elapsed>10.9||!SoftOnly||Local.evasive||Local.reject){++Sequence;Last={};bPending=true;}
         }
         if(bPending&&SecondsIn>.28f&&!Turning(S,Q)){Read(S,Q);return;}
@@ -236,10 +377,13 @@ void FTheoryDesk::Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instr
     }
     if(Hit(EKeys::SpaceBar)){Q.sightline(S);return;}
     int i=0;
-    for(const auto& Digit:{EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five}){
-        if(Hit(Digit)&&(S.seen&(1<<i))){
+    for(const auto& Digit:{EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight}){
+        if(i<Q.clueCount()&&Hit(Digit)&&(S.seen&(1<<i))){
             Exit(PC);Q.mark(S,i);
-            if(Q.prepared(S)==RainWalk::Instrument::Check::Explain)Open(PC,S,Q);
+            if(Q.prepared(S)==RainWalk::Instrument::Check::Explain){
+                Open(PC,S,Q);
+                if(Writing)Type(PC);
+            }
             return;
         }
         ++i;
@@ -258,15 +402,74 @@ void FTheoryDesk::Update(APlayerController* PC,RainWalk::Walk& S,RainWalk::Instr
         return;
     }
     if(Hit(EKeys::E)&&Q.assess(S)==RainWalk::Instrument::Check::Review){
-        Q.submitCase(S);S.paperSound=true;Exit(PC);return;
+        Q.submitCase(S);S.paperSound=true;Exit(PC);SyncStage(Q.stage);return;
     }
     if(Hit(EKeys::T)||Hit(EKeys::Enter)||(Hit(EKeys::E)&&Q.argument.issue!=State::Complete))
         Type(PC);
     else if(Hit(EKeys::R)&&Q.argument.turns)Type(PC,true);
 }
 
-FString FTheoryDesk::Host(const RainWalk::Instrument& Q)const{
+namespace Ledger {
+FString StagePrompt(const RainWalk::Walk& S,const RainWalk::Instrument& Q,int help){
     using namespace RainWalk::Inquiry;
+    const auto& a=Q.argument;
+    if(Q.needed(S))return FTheoryDesk::Guidance(S,Q,help>0)+TEXT("    Esc   回到模型");
+    if(a.issue==Issue::Complete)return TEXT("三段陈述都记下了。到复原台回看那一夜吧。");
+    if(a.issue==Issue::Review)return Q.stage==2?
+        TEXT("两次观察都能解释了。请核对下面的记录，确认后就能回看整晚的经过。"):
+        TEXT("模型和你的理由对得上。核对一下我记下的判断，确认后我们就看下一刻。");
+    if(a.issue==Issue::Position){
+        if(Q.stage==0)return help?TEXT("试着让长廊的两端一高一低。模型停在落差最大的那一刻。"):
+            TEXT("这段解释我记下了。把模型摆在你说的落差出现的那一刻。");
+        if(Q.stage==1)return help?TEXT("盯住把手。对照今早，哪种姿态会让你昨晚的动作失效？"):
+            TEXT("理由说通了。请把模型从事发时刻转到昨晚我们试门的那一刻。");
+        return help?TEXT("从窗外看。把吸水板和四个人摆成你今晨见到的样子。"):
+            TEXT("我保留了你的判断。还差最后一步，把模型停在今晨第二次看窗的时候。");
+    }
+    if(a.issue==Issue::Pair||(help&&!Triptych::usable(Q.stage,Q.picked))){
+        if(Q.picked&16&&!help)return TEXT("航程能告诉我谁到了岛上。它还能证明馆里发生过什么吗？换一份手记试试。");
+        if(Q.stage==0)return help==2?TEXT("找出记录了死因的那页，再选一页写着馆内实际尺寸的记录。"):
+            TEXT("这两页里，还缺一处可以拿来比较的事实。一边是医生的判断，另一边该是什么？");
+        if(Q.stage==1)return help==2?TEXT("把手的位置你见过。再看看节制的衣袋，门卡在哪里？"):
+            TEXT("先用一页说明我们碰过什么，再用一页核实那晚的情况。");
+        return help==2?TEXT("把书房地面的痕迹和你在两次探视时站的位置放在一起。"):
+            TEXT("这两页还没能连起窗内和窗外。一页选屋里的痕迹，另一页选能核对的现场记录。");
+    }
+    if(a.issue==Issue::Speculation&&!help)return TEXT("你还在考虑几种可能。挑一种你能用这两份手记支持的说法，告诉我依据。");
+    if(help){
+        if(a.focus==Earlier)return help==1?TEXT("医生写的时段，是检查时刻还是推定事发时刻？"):
+            TEXT("把初报的最晚时刻和昨夜十一点二十排在一起。哪件事发生在前？");
+        if(Q.stage==0)return help==1?TEXT("不加楼层的话，馆里哪一段距离最长？"):
+            TEXT("旋转模型，看长廊的两个端点。它们之间的距离在什么时候能当作高度？");
+        if(Q.stage==1)return help==1?TEXT("按不动和锁住是同一件事吗？把手距离门顶和门底各有多远？"):
+            TEXT("把指尖放在模型的门中央。转过模型再看，和今晨相比，昨晚该往哪边用力？");
+        return help==1?TEXT("两次站在同一扇窗外，窗里会移动的东西留下了什么痕迹？"):
+            TEXT("开窗外视角。盯着那块板的同一面，比较昨夜和今晨，哪一次人的身影在它后面？");
+    }
+    if(a.issue==Issue::Conflict){
+        if(Q.stage==0)return TEXT("初报和尺寸都得成立。你说的落差在这一层里能找到吗？试着用模型摆出来。");
+        if(Q.stage==1)return a.focus==Grip?TEXT("我们只试过往下压。衣袋里的门卡能证明门锁的状态吗？换个方向想。"):
+            TEXT("你说的方向和手上的动作对不上。把模型和今晨进门时的样子比一比。");
+        return a.focus==Screen||a.focus==Earlier?TEXT("对照初报和昨夜的到达时间。我们能肯定屋里无人，还是仅仅没看见？"):
+            TEXT("今早在同一扇窗外，我们确实看到了人。你的说法和这次观察能同时成立吗？");
+    }
+    if(a.issue==Issue::New)return TEXT("为什么挑这两份手记？我想先听一处你确定的事实，再听你怎么解释它。可以分开说。");
+    switch(a.focus){
+        case Vertical:return TEXT("模型里是平常走过的那条长廊。事发时，它和地面是什么关系？");
+        case Drop:return TEXT("你说的是一段长度。它和医生写的高处坠落有什么关系？");
+        case Frame:return TEXT("你讲了手上的动作。昨晚的馆和今早相比，哪里不一样？");
+        case Grip:return TEXT("把手还在原来的位置。按你的摆法，昨晚的手该往哪里用力？");
+        case Earlier:return TEXT("既然引用了验尸初报，事发和我们看窗，哪件事更早？");
+        case Screen:return TEXT("回到昨晚，你从窗外往里看。是什么让你看漏了那四个人？");
+        case Restored:return TEXT("两次看窗之间，馆里有什么变化？用刚才那件东西说说看。");
+        case Revealed:return TEXT("说完它的位置，再说一次我们今早从同一扇窗看进去会看见什么。");
+        default:return TEXT("举个能在模型上重现的细节。它怎么支持你说的那件事？");
+    }
+}
+}
+FString FTheoryDesk::Host(const RainWalk::Walk& S,const RainWalk::Instrument& Q)const{
+    using namespace RainWalk::Inquiry;
+    if(Q.triptych)return Ledger::StagePrompt(S,Q,bShowHelp?ClueDepth:0);
     const auto& A=Q.argument;
     unsigned subject=A.focus;
     if(A.issue==Issue::Pair){
@@ -372,11 +575,12 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
     Hud->DrawRect(ink,x,y,L.Wide,L.High);
     Hud->DrawRect(FLinearColor(.047,.062,.067,.94),x,y,L.Wide,6*k);
     Hud->DrawRect(gold,x+31*k,y,64*k,3*k);
-    label(View==Page::Testimony?TEXT("证  人  笔  录"):TEXT("复  原  陈  述"),32,27,1.65f,paper);
+    const FString heading=View==Page::Testimony?FString(TEXT("证  人  笔  录")):Title(Q);
+    label(heading,32,27,1.65f,paper,335);
     label(FString::Printf(TEXT("东 岛    /    第 %02d 轮"),A.turns+(View==Page::Reading||!A.turns?1:0)),386,37,1.f,gold,168);
     rule(85);
     int n=0;
-    for(int i=0;i<5;i++)if(Q.picked&(1<<i)){
+    for(int i=0;i<Q.clueCount();i++)if(Q.picked&(1<<i)){
         bool quoted=Witness&&!Witness->Quote(i).IsEmpty();
         if(View==Page::Testimony){
             float t=118.f+n*247.f;
@@ -416,17 +620,17 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
     if(bShowHelp)label(FString::Printf(TEXT("提示   %d / 2"),ClueDepth),449,186,.98f,quiet);
     else if(A.turns)label(TEXT("已保留笔录"),431,186,.99f,quiet);
     if(Turning(S,Q)){
-        para(TEXT("等板子落稳，再从窗外看一眼。刚才的话还记在这里。"),31,230,514,3,1.24f,paper,35);
+        para(TEXT("等模型停稳。刚才的话还记在这里。"),31,230,514,3,1.24f,paper,35);
     }else if(View==Page::Reading){
         para(TEXT("让我听听，你是怎么把这两件事连起来的……"),31,230,514,3,1.24f,paper,35);
-    }else para(Host(Q),31,230,514,3,1.24f,paper,35);
-    FString said=Ledger::Retell(Q.picked,A.known);
+    }else para(Host(S,Q),31,230,514,3,1.24f,paper,35);
+    FString said=Ledger::Retell(Q);
     if(!said.IsEmpty()&&!(View==Page::Writing&&bRewrite)){
         label(TEXT("已记下的判断"),31,347,.97f,teal);
         label(said,31,377,1.14f,paper,522);
     }else {
-        label(TEXT("当晚窗前"),31,347,.97f,quiet);
-        label(TEXT("我们明明看过那间屋子，却没有看见人。"),31,377,1.1f,paper,518);
+        label(Q.triptych?TEXT("待解之处"):TEXT("当晚窗前"),31,347,.97f,quiet);
+        label(QuestionAt(S,Q),31,377,1.1f,paper,518);
     }
     rule(417);
     bool writing=View==Page::Writing,waiting=View==Page::Reading;
@@ -446,6 +650,21 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
         return;
     }
     float bar=-x/k*.5f-315;
+    if(Q.triptych){
+        // Same evidence shortcuts as the model, also reachable with a click
+        // while the text box owns keyboard focus. Keep the cutaway unobscured.
+        const FKey digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight};
+        Hud->DrawRect(FLinearColor(.005,.012,.015,.91),x+(bar-13)*k,y,656*k,153*k);
+        label(writing?TEXT("Ctrl 1–8    换手记   ·   每组单独暂存"):TEXT("1–8    换手记   ·   每组单独暂存"),bar,10,1.f,quiet,435);
+        label(FString::Printf(TEXT("模型    %03d°"),Q.dial(S)*90),bar+508,10,1.f,gold,118);
+        for(int i=0;i<RainWalk::Instrument::Clues;i++){
+            const float left=bar+159.f*(i%4),top=41.f+51.f*(i/4);
+            if(S.seen&(1<<i)){
+                const FString caption=FString::Printf(TEXT("%d   %s"),i+1,Ledger::Cards[i]);
+                button(digits[i],caption,left,top,153,(Q.picked&(1<<i))!=0);
+            }else label(FString::Printf(TEXT("%d   未记录"),i+1),left+29,top+10,.98f,quiet,118);
+        }
+    }
     Hud->DrawRect(FLinearColor(.005,.012,.015,.94),x+(bar-13)*k,y+620*k,656*k,69*k);
     button(EKeys::Left,writing?TEXT("Ctrl Q  左转"):TEXT("←   左转"),bar,631,114);
     button(EKeys::Right,writing?TEXT("Ctrl R  右转"):TEXT("→   右转"),bar+122,631,114);
@@ -466,7 +685,7 @@ void FTheoryDesk::Draw(ARainHUD* Hud,const RainWalk::Walk& S,const RainWalk::Ins
         button(EKeys::T,TEXT("T  补充"),133,633,100);
         button(EKeys::R,TEXT("R  重写"),241,633,100);
         if(A.issue==Issue::Complete)button(EKeys::M,TEXT("返回复原台"),349,633,206,true);
-        else button(EKeys::E,Turning(S,Q)?TEXT("等待停稳"):TEXT("E  确认复原"),349,633,206,!Turning(S,Q));
+        else button(EKeys::E,Turning(S,Q)?TEXT("等待停稳"):Q.triptych&&Q.stage<2?TEXT("E  确认，下一题"):TEXT("E  确认复原"),349,633,206,!Turning(S,Q));
     }else{
         button(EKeys::J,TEXT("J   证词"),31,633,99);
         button(EKeys::G,TEXT("G   提示"),138,633,99);

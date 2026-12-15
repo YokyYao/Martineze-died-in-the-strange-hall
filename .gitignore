@@ -29,6 +29,10 @@
 !/Unreal/screens/
 /Unreal/screens/*
 !/Unreal/screens/*.jpg
+!/Unreal/screens/gate.png
+!/Unreal/screens/field.png
+!/Unreal/screens/desk.png
+!/Unreal/screens/witness.png
 !/Unreal/package.sh
 !/Unreal/local-sign.sh
 !/Unreal/verify_player.sh
@@ -88,6 +92,9 @@
 !/test/chapter_assets.py
 !/test/chapter_state.cpp
 !/test/memory_bank.py
+!/test/triptych.cpp
+!/test/window_walk.cpp
+!/Unreal/inscriptions.mm
 !/启动巨人馆对话.command
 .DS_Store
 *.tmp

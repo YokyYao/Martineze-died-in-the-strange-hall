@@ -42,7 +42,7 @@ def proof(folder,live):
         info=dict(zip(fields[::2],fields[1::2]))
         assert int(info['view'])==k and int(info['frames'])==frames,f
         assert int(info['meshes'])==81 and int(info['nanite'])==59,s
-        assert int(info['actor'])==int(info['carriage'])==1 and int(info['notebook'])==10,s
+        assert int(info['actor'])==int(info['carriage'])==1 and int(info['notebook'])==28,s
         assert int(info['sounds'])==101 and int(info['beds'])==3,s
         if k in (17,100):
             assert float(info['tower'])>.5,s

@@ -18,7 +18,25 @@ int main(){
         step(2);
         assert(s.reading==5&&s.collectedLetter&&q.keepsake&&!s.searchAgain);
         assert(s.seen==3&&s.count()==2);
-        s.action();step(.97);
+        // Escape stows the sheet without opening it. It remains available in N.
+        auto stow=s;auto closed=q;
+        stow.finishRead();
+        for(int i=0;i<fps*2;++i){stow.update(1.f/fps);closed.tick(stow,1.f/fps);}
+        assert(!stow.notes&&!stow.openLetter&&closed.unlocked(stow,9)&&stow.seen==3&&stow.target<0);
+        s.action();
+        bool passed=false;
+        float pocket=0,rise=0;
+        for(int i=0;i<fps*2&&s.target>=0;i++){
+            assert(s.pocketing()&&!s.searchAgain);
+            float here=s.putAway(),up=s.standUp();
+            assert(here>=pocket&&up>=rise);
+            if(here<.9f)assert(up==0.f);
+            if(up>.04f)assert(here==1.f);
+            if(here==1.f&&up<.32f)passed=true;
+            pocket=here;rise=up;
+            s.update(1.f/fps);q.tick(s,1.f/fps);
+        }
+        assert(passed&&!s.pocketing()&&s.putAway()==0.f);
         assert(q.index==9&&s.notes&&q.keepsake);
         for(int i=0;i<6;i++){q.change(s,6+i);assert(q.index==9);}
         q.turnPage(s,1);assert(q.index==0);q.turnPage(s,-1);assert(q.index==9);

@@ -35,7 +35,13 @@ public:
     void FreeQuestion(const FString& text,int Show=0);
     void ShowRecords(bool Past);
     void Present(int Number);
-    const FString& Quote(int Index)const{return Testimony[FMath::Clamp(Index,0,4)];}
+    static constexpr int ExhibitCount=8;
+    const FString& Quote(int Index)const{
+        static const FString None;
+        return Index>=0&&Index<ExhibitCount?Testimony[Index]:None;
+    }
+    void SaveProgress(FArchive& Ar);
+    void ResetProgress();
     int SpokenCount()const{return History.Num();}
     bool InspectingNotes()const{return bExhibits||bHistory;}
     void Leave();
@@ -66,7 +72,8 @@ public:
 private:
     TArray<TPair<FString,FString>> History;
     TArray<FString> Heard;
-    FString Testimony[5],NextMemory;
+    FString Testimony[ExhibitCount],NextMemory;
+    int PendingMenu=-1;
     int Exhibit=0,Link=0,LogOffset=0,RecordChoice=0;
     bool bExhibits=false,bHistory=false;
     void RecordExchange();

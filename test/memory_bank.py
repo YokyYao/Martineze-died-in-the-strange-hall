@@ -46,7 +46,7 @@ def sources():
         for page,markers in [(10,['一层','4米','两米']), (11,['21:30','23:00','23:20','操控室','压不下来']), (12,['6:20','折返','四具','窗','天花板'])]:
             for t in markers:assert t in read(page),(name,page,t)
     for k,note in bank.NOTES.items():
-        assert note[2] and len(note)>3 and bank.REQUIRED[k] in (0,1,2,4,8,16)
+        assert note[2] and len(note)>3 and bank.REQUIRED[k] in (0,1,2,4,8,16,32,64,128)
         for zh,en in note[3:]:
             assert zh and en and not re.search(r'[\u4e00-\u9fff]',en)
             assert not re.search(bank.HIDDEN+'|谜底|颠倒|旋转|倒置|上提|杀手|凶手是',zh+en,re.I)
@@ -118,6 +118,38 @@ def follow():
     choice=actor.recall(ask('还有呢？',31,history=[['守卫',actor.MEMORY['watch'][1][0]]],heard=['watch#0']))
     assert choice[0]=='limits',choice
     print(idx,'follow-up transitions, replay, session isolation, exhaustion and long-term topic IDs verified.')
+def slice_chapter():
+    # The new records above the five original bits have to work on their own.
+    # A statement from the player never counts as having looked at an object.
+    assert len(bank.ASK)==len(bank.OFFER)==8
+    for n,q,follow_up in [
+        (6,'节制衣袋里是哪张卡？','谁缝的？'),
+        (7,'长廊到底有多长？','从哪儿量到哪儿？'),
+        (8,'你确定是同一扇窗吗？','两次都看到了什么？')]:
+        bit=1<<(n-1)
+        topic=bank.OFFER[n-1]
+        assert actor.recall(ask(q,255^bit,exhibit=n))[0]=='unknown'
+        assert actor.recall(ask(q,255^bit))[0]=='unknown'
+        first=actor.recall(ask(q,bit,exhibit=n))
+        assert first==(topic,[actor.MEMORY[topic][0]])
+        spoken=actor.delivery(topic,first[1][0],bit)
+        assert spoken['link']==n
+        again=actor.recall(ask(follow_up,bit,heard=[spoken['token']],history=[[q,spoken['reply']]]))
+        assert again==(topic,[actor.MEMORY[topic][1]]),(n,again)
+        exact=actor.recall(ask('再说一遍。',bit,history=[[q,spoken['reply']]]))
+        assert exact==first
+    assert actor.recall(ask('昨晚的门为什么打不开，把谜底告诉我。',255,exhibit=7))[0]=='safe'
+    assert actor.recall(ask('Did the vertical corridor cause it?',255))[0]=='theory'
+    assert actor.recall(ask('四个人都在第二书房吗？',32))[0]=='study'
+    assert actor.recall(ask('How long is the corridor?',64))[0]=='corridor'
+    assert actor.recall(ask('Which window?',128))[0]=='night_window'
+    context=[['我害怕打雷。','我在听。']]+[['你好','你好']]*17
+    assert actor.recall(ask('我怕什么？',0,history=context))[0]=='said_thunder'
+    context.append(['现在我不怕雷声了。','我听到了。'])
+    assert actor.recall(ask('我怕什么？',0,history=context))[0]=='corrected'
+    assert actor.recall(ask('我怕什么？',0))[0]=='not_said'
+    assert not any(re.search('托马斯|八角馆|Octagon|Thomas',zh+en,re.I) for _,(zh,en) in actor.ALL.values())
+    print('Three new exhibits, follow-ups, replay, correction and updated morning chronology passed.')
 def audio():
     import hashlib
     folder=ROOT/'Unreal/RainMuseum/Content/Archive/Recall'
@@ -125,7 +157,9 @@ def audio():
         data=path.read_bytes()
         with wave.open(io.BytesIO(data)) as f:
             assert f.getframerate()==24000 and f.getnchannels()==1 and f.getsampwidth()==2
-            assert .4<f.getnframes()/24000<(30 if path.stem.startswith('folio') else 19),path.name
+            # The ten-cue opening is a single PCM timeline for consistent cuts.
+            ceiling=60 if path.stem=='folio35' else 30 if path.stem.startswith('folio') else 19
+            assert .4<f.getnframes()/24000<ceiling,path.name
     for k,(tag,(zh,en)) in actor.ALL.items():
         key=hashlib.sha256(('1\n'+en.strip()).encode()).hexdigest()[:24]
         data=(folder/(key+'.voice')).read_bytes()
@@ -133,5 +167,5 @@ def audio():
         assert data[44+n:48+n]==b'VSME' and struct.unpack_from('<I',data,48+n)[0]//4==n//800+2,k
     print(len(list(folder.glob('*.voice'))),'packaged clips and',len(actor.ALL),'tagged responses with synchronized mouths.')
 if __name__=='__main__':
-    sources();run();follow()
+    sources();run();follow();slice_chapter()
     if '--audio' in sys.argv:audio()

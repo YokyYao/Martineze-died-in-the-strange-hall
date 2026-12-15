@@ -16,6 +16,10 @@
 #include "Widgets/SWindow.h"
 #include "GenericPlatform/ICursor.h"
 #include "RoomMotion.h"
+#include "EastChapter.h"
+#include "Misc/Crc.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "StudyRig.h"
 #include "TheoryDesk.h"
 #include "GazeChange.h"
@@ -97,6 +101,8 @@ namespace Archive {
 struct FRainRuntime
 {
     RainWalk::Walk Room;
+    FEastChapter Chapter;
+    FTraceScene Traces;
     FGazeChange Bridge;
     RainWalk::Arrival Arrival;
     int HeelIndex=0,StrideIndex=0;
@@ -151,7 +157,7 @@ struct FRainRuntime
     int SavedFrames=0;
     bool bVisit=false;
 #if !UE_BUILD_SHIPPING
-    bool bPortrait=false,bInquiryVisit=false;
+    bool bPortrait=false,bInquiryVisit=false,bChapterTake=false;
     int ExtraFrames=0;
     int PromptCount=0,PromptAt=-1,WaveCount=0;
 #endif
@@ -188,8 +194,10 @@ struct FRainRuntime
 #include "Film.inl"
 #include "Portrait.inl"
 #include "InquiryVisit.inl"
+#include "ChapterVisit.inl"
 #endif
 using namespace Archive;
+#include "TraceScene.inl"
 #include "Lever.inl"
 #include "Transit.inl"
 #include "Fieldbook.inl"
@@ -198,6 +206,12 @@ using namespace Archive;
 #include "Workbench.inl"
 #include "Controls.inl"
 #include "KeyVisit.inl"
+#include "CaseFile.inl"
+#include "ChapterScene.inl"
+#include "ChapterFlow.inl"
+#include "WindowType.inl"
+#include "ChapterHUD.inl"
+#include "VisitSlice.inl"
 ARainMode::ARainMode(){
     DefaultPawnClass=ARainPlayer::StaticClass();
     HUDClass=ARainHUD::StaticClass();
@@ -263,6 +277,14 @@ void ARainPlayer::BeginPlay(){
     }
     UE_LOG(LogTemp,Display,TEXT("RAIN_SURFACES %d virtualized meshes"),clusterCount);
     FitGloves();InstallInserts();
+    Play->Traces.Load(this);
+    Examination=NewObject<UPointLightComponent>(this);
+    Examination->SetAbsolute(true,true,true);
+    Examination->SetMobility(EComponentMobility::Movable);
+    Examination->SetLightColor(FLinearColor(.936f,.861f,.677f));
+    Examination->SetIntensityUnits(ELightUnits::Lumens);
+    Examination->SetSourceRadius(22.f);Examination->SetCastShadows(false);
+    Examination->SetVisibility(false);Examination->RegisterComponent();
     for(TActorIterator<APointLight> It(GetWorld());It;++It){
         auto lamp=*It;
         if(lamp->Tags.Num()==0||lamp->GetActorLocation().Z < -840.)continue;
@@ -324,8 +346,9 @@ void ARainPlayer::BeginPlay(){
         if(Play->bCrossing)Play->VisitEnd=546;
         Play->bPortrait=!Play->bCrossing&&FParse::Param(FCommandLine::Get(),TEXT("RainPortrait"));
         Play->bInquiryVisit=!Play->bCrossing&&!Play->bPortrait&&FParse::Param(FCommandLine::Get(),TEXT("RainInquiry"));
-        const int MaxVisit=Play->bInquiryVisit?3900:Play->bPortrait?2520:RainWalk::Visit::Duration;
-        if(Play->bPortrait||Play->bInquiryVisit)Play->VisitEnd=MaxVisit;
+        Play->bChapterTake=!Play->bCrossing&&!Play->bPortrait&&!Play->bInquiryVisit&&FParse::Param(FCommandLine::Get(),TEXT("RainChapter"));
+        const int MaxVisit=Play->bChapterTake?5300:Play->bInquiryVisit?3900:Play->bPortrait?2520:RainWalk::Visit::Duration;
+        if(Play->bPortrait||Play->bInquiryVisit||Play->bChapterTake)Play->VisitEnd=MaxVisit;
         FParse::Value(FCommandLine::Get(),TEXT("RainFrom="),Play->VisitStart);
         FParse::Value(FCommandLine::Get(),TEXT("RainTo="),Play->VisitEnd);
         Play->VisitEnd=FMath::Clamp(Play->VisitEnd,1,MaxVisit);
@@ -410,9 +433,17 @@ void ARainPlayer::BeginPlay(){
     if(Play->bCrossing)SetFlight(true,false,true);
     if(GEngine)GEngine->Exec(GetWorld(),TEXT("DisableAllScreenMessages"));
     UE_LOG(LogTemp,Display,TEXT("RAIN_PLAY loaded %d tagged objects and %d sounds"),Play->Actors.Num(),Cues.Num()+(Interview?Interview->Cues.Num():0));
-    UpdateSet();
+    auto& C=Play->Chapter;
+    C.bRun=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainSlice"));
+    C.Enabled=C.bRun||(Play->Test<0&&Play->Shot<0&&!Play->bVisit&&!Play->bValidation);
+    if(C.Enabled){
+        Inscription=Lettering();
+        if(!C.bRun&&ChapterLoad(false))OpenTitle();
+        else StartCase(false);
+    }else UpdateSet();
 }
 void ARainPlayer::EndPlay(const EEndPlayReason::Type Reason){
+    ChapterSave(true);
     if(Play&&Play->ReviewHandle.IsValid())UGameViewportClient::OnScreenshotCaptured().Remove(Play->ReviewHandle);
     if(Play&&Play->Desk)Play->Desk->Exit(nullptr);
     if(Interview)Interview->Leave();
@@ -503,7 +534,7 @@ void ARainPlayer::StepAt(const FVector& Listener,const FRotator& Look){
         UGameplayStatics::PlaySoundAtLocation(this,Wave->Get(),foot,volume,pitch,0.f,HeelFalloff);
 }
 bool ARainPlayer::CanSpeak()const{
-    return Play&&Interview&&IsValid(Guest)&&!Play->bAerial&&Play->Room.held<0&&!Play->Room.notes&&!Play->Room.survey&&Play->Room.target<0&&
+    return Play&&Play->Chapter.Look.at<0&&!Play->Chapter.menu()&&!Play->Chapter.film()&&Interview&&IsValid(Guest)&&!Play->bAerial&&Play->Room.held<0&&!Play->Room.notes&&!Play->Room.survey&&Play->Room.target<0&&
         Guest->WithinReach(View->GetComponentLocation(),View->GetForwardVector());
 }
 void ARainPlayer::Tick(float DeltaSeconds){
@@ -519,6 +550,8 @@ void ARainPlayer::Tick(float DeltaSeconds){
     }
     auto& S=Play->Room;
     float dt=Play->bKeyVisit?1.f/30.f:FMath::Min(DeltaSeconds,.075f);
+    if(Play->Chapter.bRun){dt=1.f/30.f;VisitSlice();}
+    if(ChapterTick(dt))return;
     if(Play->bVisit){
         auto& D=*Play;
         dt=1.f/30.f;
@@ -547,7 +580,8 @@ void ARainPlayer::Tick(float DeltaSeconds){
             return;
         }
 #if !UE_BUILD_SHIPPING
-        if(D.bInquiryVisit)PracticeInquiry(D,Guest,Interview,CanSpeak());
+        if(D.bChapterTake)ChapterVisit(D,this);
+        else if(D.bInquiryVisit)PracticeInquiry(D,Guest,Interview,CanSpeak());
         else if(D.bPortrait)StartPortrait(D,Guest,Interview,CanSpeak());
         else
 #endif
@@ -604,12 +638,19 @@ void ARainPlayer::Tick(float DeltaSeconds){
         auto Hit=[PC](FKey K){return PC->WasInputKeyJustPressed(K);};
         if(Hit(EKeys::V))Play->bClean=!Play->bClean;
         if(Hit(EKeys::H)){Play->bHelp=!Play->bHelp;Play->bClean=false;}
-        if(!WorkbenchKeys(PC,dt)){
+        if(!ObservationKeys(PC)&&!WorkbenchKeys(PC,dt)){
         if(Hit(EKeys::Escape)){
             if(S.reading>=0)S.finishRead();
             else if(Play->bAerial)Play->bAerial=false;
             else if(Play->bHelp)Play->bHelp=false;
-            else if(S.target<0&&Play->Test<0){SettingsKeys(PC);return;}
+            else if(S.target<0&&Play->Test<0){
+                if(Play->Chapter.Enabled){
+                    S.stop();S.guideTime=0;Play->Chapter.Cue=-1;StopEntry();
+                    Play->Chapter.go(FEastChapter::Pause);ChapterSave(true);
+                    if(Interface)Interface->Mode(PC,true,nullptr,true);
+                }else SettingsKeys(PC);
+                return;
+            }else if(S.target>=0&&!S.withdrawing)S.finishRead();
         }
         if((Hit(EKeys::C)||Hit(EKeys::B))&&S.target<0){SetFlight(true,false,Hit(EKeys::B));}
         if(Hit(EKeys::F))S.torch=!S.torch;
@@ -619,9 +660,17 @@ void ARainPlayer::Tick(float DeltaSeconds){
             S.w=Down(EKeys::W);S.a=Down(EKeys::A);S.s=Down(EKeys::S);S.d=Down(EKeys::D);
             S.left=Down(EKeys::Left);S.right=Down(EKeys::Right);S.up=Down(EKeys::Up);S.down=Down(EKeys::Down);
             S.inspect=Down(EKeys::Z)||Down(EKeys::RightMouseButton);S.fast=Down(EKeys::LeftShift);
-            if(Hit(EKeys::G))S.point();
-            if(S.reading>=3&&(Hit(EKeys::T)||Hit(EKeys::SpaceBar)))VoiceAction(Hit(EKeys::T));
-            if(Hit(EKeys::T)&&S.reading>=0&&S.reading<3)Sound(FName(*FString::Printf(TEXT("insight%d"),S.reading)),.79f);
+            if(Hit(EKeys::G)){
+                RainWalk::Observations::guide(S,Play->Study);
+                if(Play->Chapter.Enabled&&S.guideTime<=0&&S.target<0&&S.held<0){
+                    auto& C=Play->Chapter;
+                    C.Status=Play->Study.solved?TEXT("复原完成     P   回看当夜"):
+                        Play->Study.needed(S)?TEXT("退回通道再按 G，或打开复原台查看笔录。"):TEXT("已有可供核对的记录     M   复原台");
+                    C.Badge=4.48f;
+                }
+            }
+            if((S.reading>=3||(Play->Chapter.Enabled&&S.reading>=0))&&(Hit(EKeys::T)||Hit(EKeys::SpaceBar)))VoiceAction(Hit(EKeys::T));
+            if(!Play->Chapter.Enabled&&Hit(EKeys::T)&&S.reading>=0&&S.reading<3)Sound(FName(*FString::Printf(TEXT("insight%d"),S.reading)),.79f);
             bool act=Hit(EKeys::E)||Hit(EKeys::LeftMouseButton);
             if(CanSpeak()&&(Hit(EKeys::T)||(act&&S.interaction()<0))){
                 S.stop();S.guideTime=0;Play->bHelp=Play->bClean=false;
@@ -645,6 +694,12 @@ void ARainPlayer::Tick(float DeltaSeconds){
         if(Play->Ride.memory)TransitAudio();
     }else {
         float oldX=S.x,oldZ=S.z;
+        auto& C=Play->Chapter;
+        C.Look.tick(S,Play->Study,dt);
+        bool detail=false;
+        if(C.Look.at==12&&C.Look.noted&&!C.Look.returning)if(auto PC=Cast<APlayerController>(Controller))
+            detail=PC->IsInputKeyDown(EKeys::Z)||PC->IsInputKeyDown(EKeys::RightMouseButton);
+        C.AtRest=FMath::Clamp(C.AtRest+dt*(detail?1.58f:-2.46f),0.f,1.f);
         S.update(dt);
         if(S.seen!=Play->Study.lastSeen&&S.count()>=2)Play->Invite=5.24f;
         if(!talking&&!S.notes&&!S.survey&&S.target<0&&S.reading<0)Play->Invite=FMath::Max(0.f,Play->Invite-dt);
@@ -681,8 +736,12 @@ void ARainPlayer::Tick(float DeltaSeconds){
         S.stepSound=0;
     }
     if(S.paperSound){Sound(TEXT("paper"),.44f);S.paperSound=false;}
-    if(S.thought>=0){Sound(FName(*FString::Printf(TEXT("insight%d"),S.thought)),.79f);S.thought=-1;}
-    Threshold(dt,false);
+    if(S.thought>=0){
+        Play->Recall=0;
+        if(!Play->Chapter.Enabled)Sound(FName(*FString::Printf(TEXT("insight%d"),S.thought)),.79f);
+        S.thought=-1;
+    }
+    if(!Play->Chapter.Enabled)Threshold(dt,false);
     CheckShot();ReadEntry(dt);UpdateSet();
     if(Play->ThoughtTail>0)Play->ThoughtTail=(S.withdrawing||(!S.notes&&S.target<0))?0.f:Play->ThoughtTail-dt;
     bool voice=(Interview&&(Interview->Line>=0||Interview->State==URainInterview::EBeat::Answer||Interview->State==URainInterview::EBeat::OwnLine))||Play->ThoughtTail>0||Play->Reader.Playing||Play->Ride.lastLine>=0||Play->Arrival.active();
@@ -792,38 +851,7 @@ void ARainPlayer::UpdateSet(){
         gaze=FQuat::Slerp(gaze.Quaternion(),aim.Quaternion(),view).Rotator();
         cam=FMath::Lerp(cam,C,view);if(j==2)cam.Z+=8.7*FMath::Sin(PI*view);
         fov=FMath::Lerp(fov,bPaper?79.f-7.5f*take:75.f,view);
-        if(bPaper){
-            int k=j-3;
-            float side=k?1:-1;
-            double pull=k?RainWalk::fade((t-.486f)/.194f):RainWalk::fade((t-.526f)/.149f);
-            double reach=RainWalk::fade((t-.214f)/.257f);
-            FVector placed=C+Site(-side*.026,k?-.049:-.108,side*-.487);
-            // Lift the sheet at the exposed edge. Clear the shelf before
-            // turning the long edge upright toward the reader.
-            FVector lift=k?Site(.031*pull,.079*pull,.174*pull):Site(0,.128*pull,-.102*pull);
-            FVector loc=FMath::Lerp(Evidence[j]+lift,placed,(double)take);
-            loc+=Site(.19*side*u,(k?.019:.012)*FMath::Sin(PI*take)-.57*u,0);
-            double y=k?-1.224:PI,p=-PI/2,r=k?0.:-.115;
-            FQuat initial=Orient(y,p,r);
-            FQuat attitude=Orient(y+(k?1.164:-.063)*take,p+((k?-.105:-.26)-p)*take+(k?.067:.13)*FMath::Sin(PI*take),r*(1.-take)-.038*take+.40*u);
-            D.Place(k?TEXT("SM_Seal"):TEXT("SM_Logbook"),loc,attitude*initial.Inverse());
-            if(t>.314f&&u<.381f){
-                D.FocusPlane=FVector::Distance(cam,loc);
-                D.BlurFraction=.0033f*RainWalk::fade((t-.314f)/.31f)*(1.-RainWalk::fade(u/.32f));
-            }
-            if(reach>.001){
-                D.Visible(TEXT("SM_Glove"),true);D.Visible(TEXT("SM_Cuff"),true);
-                FVector grip=Site(.151,-.171,-.027),entry=C+Site(side*.241,-.602,side*-.119);
-                float enter=RainWalk::fade(reach/.45);
-                FVector edge=grip+Site(.238,-.172,0);
-                FVector touch=loc+attitude.RotateVector(FMath::Lerp(edge,grip,RainWalk::fade((reach-.45)/.55)));
-                FVector wrist=FMath::Lerp(entry,touch,enter);
-                FQuat q=attitude*Orient(.32*(1-enter),.14*(1-enter),.11*(1-enter));
-                D.Place(TEXT("SM_Glove"),wrist-q.RotateVector(grip),q);
-                FVector along=(C+Site(side*.268,-.449,side*.035)-wrist).GetSafeNormal();
-                D.Place(TEXT("SM_Cuff"),wrist,FRotationMatrix::MakeFromYZ(along,FVector::UpVector).ToQuat());
-            }
-        }
+        if(bPaper)Archive::FHandwork::Paper(D,RightGlove.Get(),RightSleeve.Get(),cam,gaze,fov);
     }
 #if !UE_BUILD_SHIPPING
     if(D.Shot>=0)Travel(D,cam,gaze,fov);
@@ -860,9 +888,21 @@ void ARainPlayer::UpdateSet(){
         const int sampleBeat=reaction?proof-121:0;
         if(reaction){sample=6.49f;lips=FRainArticulation();}
         const bool hello=D.Arrival.active();
+        bool speaking=D.Chapter.Enabled&&D.Reader.Playing&&
+            ((D.Reader.Current==36&&(D.Reader.Segment()==0||D.Reader.Segment()==2))||D.Reader.Current==37);
+        if(speaking){
+            const auto& keys=D.Chapter.Lips[D.Reader.Current-35];
+            lips=FRainArticulation::At(keys.GetData(),keys.Num()/4,D.Reader.Time);
+        }
+        if(D.Chapter.Mode==FEastChapter::Closing){
+            // The companion faces the same side of the compass as the lens.
+            // Keep the head on a quiet, forward-moving part of her idle.
+            sample=7.033f+FMath::Min(3.42f,.16f*D.Reader.Time);
+            cam=FVector(-69.,-109.,157.);
+        }
         if(hello)lips=URainInterview::SpokenLevel(RainWalk::Arrival::Line,D.Arrival.time);
-        if(!S.notes&&!S.survey&&!D.bAerial)Guest->Perform(D.Shot>=0?1.f/30.f:FMath::Clamp(GetWorld()->DeltaTimeSeconds,0.001f,.075f),cam,hello||test==11||(Interview&&Interview->Listening()),lips,sample,
-                reaction?beats[sampleBeat]:hello?54:(Interview?Interview->Performance():-1),reaction?beatTime[sampleBeat]:hello?D.Arrival.time:(Interview?Interview->ActingTime():0.f));
+        if(!S.notes&&!S.survey&&!D.bAerial)Guest->Perform(D.Shot>=0?1.f/30.f:FMath::Clamp(GetWorld()->DeltaTimeSeconds,0.001f,.075f),cam,hello||speaking||D.Chapter.Mode==FEastChapter::Closing||test==11||(Interview&&Interview->Listening()),lips,sample,
+                reaction?beats[sampleBeat]:hello||speaking?54:(Interview?Interview->Performance():-1),reaction?beatTime[sampleBeat]:speaking?D.Reader.Time:hello?D.Arrival.time:(Interview?Interview->ActingTime():0.f));
 #if !UE_BUILD_SHIPPING
         if(D.bPortrait)PortraitCamera(D,Guest,cam,gaze,fov);
 #endif
@@ -913,6 +953,7 @@ void ARainPlayer::UpdateSet(){
     }
     if(D.bAerial&&!D.Study.playback)D.Lighting(true);
     PlaceCabin(cam,gaze,fov);
+    ChapterScene(cam,gaze,fov);
     if(Guest&&Interview&&Interview->InConversation()){
         D.FocusPlane=FMath::Max(35.,FVector::Dist(cam,Guest->LookAt())-2.7);
         D.BlurFraction=.0107f*RainWalk::fade((Interview->Blend-.121f)/.798f);
@@ -924,9 +965,17 @@ void ARainPlayer::UpdateSet(){
     // Hold the focal plane on the eyes, the paper or the pitch point. Scale the lens
     // opening with focal length to protect text and facial detail at long focal lengths.
     auto& Lens=View->PostProcessSettings;
+    const bool fine=S.held>=0||S.target>=3||D.Chapter.Look.at>=0;
+    Lens.bOverride_MotionBlurAmount=fine||D.Chapter.Enabled;
+    Lens.MotionBlurAmount=fine?.057f:D.Chapter.film()?.211f:.123f;
     bool distant=D.bAerial&&(D.Study.playback?(D.Review.view(D.Flight)==RainWalk::Winding::Elevation):!D.Ride.seated);
     float bias=distant?(D.Study.playback?.874f:.695f):0.f;
     Lens.bOverride_AutoExposureBias=distant||D.Prefs.brightness!=0;
+    if(D.Chapter.Mode==FEastChapter::Opening){
+        Lens.bOverride_AutoExposureBias=true;
+        if(D.Chapter.Shot==5||D.Chapter.Shot==6)bias-=1.31f;
+        if(D.Chapter.Shot>=7)bias+=.37f;
+    }
     Lens.AutoExposureBias=-.08f+.192f*D.Prefs.brightness+bias;
     bool optical=D.FocusPlane>3.f&&D.BlurFraction>.00015f;
     Lens.bOverride_DepthOfFieldFocalDistance=optical;
@@ -938,7 +987,7 @@ void ARainPlayer::UpdateSet(){
         Lens.DepthOfFieldSensorWidth=36.f;
         Lens.DepthOfFieldFstop=FMath::Clamp(focal*focal/(36.f*D.FocusPlane*10.f*D.BlurFraction),1.87f,32.f);
     }
-    if(D.Test<0&&D.Shot<0){
+    if(D.Test<0&&D.Shot<0&&!D.Chapter.film()&&!D.Chapter.menu()){
         int mode=S.notes?FGazeChange::Book:S.survey?FGazeChange::Model:!D.bAerial?FGazeChange::Room:
                  D.Study.playback?FGazeChange::Replay+D.Review.view(D.Flight):
                  D.Ride.seated?FGazeChange::Boat:FGazeChange::Air;
@@ -947,7 +996,7 @@ void ARainPlayer::UpdateSet(){
     }
     SetActorLocationAndRotation(cam,gaze);
     View->SetFieldOfView(fov);
-    Flash->SetVisibility(S.torch&&!D.bAerial&&!S.survey&&!S.notes&&!(Interview&&Interview->InConversation()));
+    Flash->SetVisibility(((S.torch&&!D.Chapter.film())||(D.Chapter.Mode==FEastChapter::Opening&&D.Chapter.Shot>=5&&D.Chapter.Shot<=6))&&!D.bAerial&&!S.survey&&!S.notes&&!(Interview&&Interview->InConversation()));
 }
 
 void ARainPlayer::CheckShot(){
@@ -1213,6 +1262,7 @@ void ARainHUD::DrawHUD(){
     ON_SCOPE_EXIT {
         if(Player->Interface&&Canvas)Player->Interface->Pointer(this,Canvas->SizeX,Canvas->SizeY);
     };
+    if(Player->Play->Chapter.Enabled&&DrawChapter(Player,Canvas->SizeX,Canvas->SizeY))return;
     if(Player->Play->Bridge.Shade>.001f){
         DrawRect(FLinearColor(.001f,.002f,.003f,Player->Play->Bridge.Shade),0,0,Canvas->SizeX,Canvas->SizeY);
         return;
@@ -1268,8 +1318,22 @@ void ARainHUD::DrawHUD(){
             const auto& read=Player->Play->Reader;
             float k=FMath::Min(W/1440.f,H/810.f);
             DrawRect(night,0,H-56*k,W,56*k);
+            if(Q.triptych){
+                int turn=Q.index>=10&&Q.index<=12?Q.index-5:Q.index-1;
+                bool proof=(Q.index>0&&Q.index<=5)||(Q.index>=10&&Q.index<=12);
+                FString section=proof?FString::Printf(TEXT("物证  %02d    /    %s"),turn+1,Cards[turn]):
+                    Q.index==0?FString(TEXT("东岛    /    塔的手记")):Q.index>=6&&Q.index<=8?
+                    FString::Printf(TEXT("复盘    %d / 3"),Q.index-5):FString(TEXT("随记    /    现场见闻"));
+                float span=0,cap=0;GetTextSize(section,span,cap,font,1.06f*k);
+                DrawRect(FLinearColor(.003,.007,.011,.86),21*k,22*k,span+36*k,cap+19*k);
+                label(section,39*k,31*k,1.06f*k/sc,cream,false);
+            }
             FString guide=read.Paused?TEXT("空格   继续"):read.Playing?TEXT("空格   暂停"):TEXT("空格   朗读");
             guide=TEXT("←   →    翻页        ")+guide+TEXT("        T   重听        N   合上手记        M   复原台");
+            if(Q.solved&&Q.afterword){
+                if(Q.index==8)guide+=TEXT("       E   终场");
+                else guide+=TEXT("       K   终场");
+            }
             label(guide,W*.5f,H-40*k,1.02f*k/sc,cream,true);
             Caption(Player,W,H);
             return;
@@ -1282,7 +1346,11 @@ void ARainHUD::DrawHUD(){
         auto count=S.count();
         label(TEXT("东 岛     /     复 原 台"),42*sc,31*sc,1.29,brass);
         label(FString::Printf(TEXT("巨人馆      1 : 16      ·      %d°"),Q.dial(S)*90),42*sc,65*sc,1.06,cream);
-        label(FString::Printf(TEXT("调查手记     %d / 5"),count),W-211*sc,32*sc,1.1,cream);
+        label(FString::Printf(TEXT("调查手记     %d / %d"),count,Q.clueCount()),W-211*sc,32*sc,1.1,cream);
+        if(Q.triptych){
+            label(FTheoryDesk::Title(Q),W*.5f,29*sc,1.21,brass,true);
+            label(FTheoryDesk::QuestionAt(S,Q),W*.5f,68*sc,1.295,cream,true);
+        }
         if(Q.window){
             DrawRect(night,0,H-84*sc,W,84*sc);
             control(TEXT("窗外视角     ·     观察同一扇窗，比较视线能到达的地方。"),73,1.14,cream);
@@ -1291,7 +1359,7 @@ void ARainHUD::DrawHUD(){
         }
         DrawRect(night,0,H-(count>=2?151:91)*sc,W,(count>=2?151:91)*sc);
         if(count<2){
-            control(TEXT("挑两份能互相印证的手记，再试着摆出昨晚的馆。"),77,1.19,cream);
+            control(Q.triptych?FTheoryDesk::Guidance(S,Q,Player->Play->Chapter.Advice>0):FString(TEXT("挑两份能互相印证的手记，再试着摆出昨晚的馆。")),77,1.19,cream);
             control(TEXT("鼠标    环视        滚轮    拉近        N    手记        M    回到现场"),39,1.01,brass);
         }else{
             using Result=RainWalk::Instrument::Check;
@@ -1303,17 +1371,18 @@ void ARainHUD::DrawHUD(){
             if(Q.feedback==Result::Inconsistent)thought=TEXT("再摆一次，看看模型是否符合你刚才的解释。");
             if(Q.feedback==Result::Review)thought=TEXT("陈述待确认。     E    核对笔录");
             if(Q.feedback==Result::Proven||Q.solved)thought=TEXT("复原已确认。      P    回看当夜        B    翻开复盘手记");
+            if(Q.triptych)thought=FTheoryDesk::Guidance(S,Q,Player->Play->Chapter.Advice>0);
             control(thought,134,1.28,Q.feedback==Result::Proven?brass:cream);
-            for(int i=0;i<5;i++){
+            for(int i=0;i<Q.clueCount();i++){
                 bool chosen=(Q.picked&(1<<i))!=0;
-                float x=W*.5f+(i-2)*186*sc;
+                float x=W*.5f+(i-.5f*(Q.clueCount()-1))*FMath::Min(186.f*sc,W*.946f/Q.clueCount());
                 bool recorded=(S.seen&(1<<i))!=0;
                 FString clue=FString::Printf(TEXT("%d    %s"),i+1,recorded?Cards[i]:TEXT("未记录"));
-                label(clue,x,H-89*sc,1.165,chosen?brass:recorded?cream:FLinearColor(.312f,.364f,.369f,.92f),true);
+                label(clue,x,H-89*sc,Q.triptych?1.073:1.165,chosen?brass:recorded?cream:FLinearColor(.312f,.364f,.369f,.92f),true);
                 if(chosen)DrawLine(x-51*sc,H-56*sc,x+51*sc,H-56*sc,brass,2*sc);
             }
-            control((S.seen&4)?TEXT("Q / R    转动       空格    窗外视角       1 – 5    选择手记       E    向主持人举证       N    翻阅       M    回到现场"):
-                TEXT("Q / R    转动        1 – 5    选择手记        E    向主持人举证        N    翻阅        M    回到现场"),39,1.02,brass);
+            control((S.seen&4)?TEXT("Q / R    转动       空格    窗外视角       1 – 8    选择手记       E    向主持人举证       N    翻阅       M    回到现场"):
+                TEXT("Q / R    转动        1 – 8    选择手记        E    向主持人举证        N    翻阅        M    回到现场"),39,1.02,brass);
         }
         return;
     }
@@ -1340,8 +1409,13 @@ void ARainHUD::DrawHUD(){
                 DrawLine(x-33*sc,y+16*sc,x-9*sc,y+16*sc,brass,1.51f*sc);
                 DrawRect(cream,p.X-2.5*sc,p.Y-2.5*sc,5*sc,5*sc);
                 const auto& words=lines[t<lines[1].Time?0:t<lines[2].Time?1:2];
-                label(words.Zh,x,y,1.53,cream);
-                FString en=words.En;
+                const auto& read=Player->Play->Reader;
+                bool synced=read.Current==32+S.target;
+                int phrase=synced?Journal::Pages[read.Current].Offset+read.Segment():0;
+                FString zh=synced?Journal::VoiceLines[phrase].Text:words.Zh;
+                float space=0,hgt=0;GetTextSize(zh,space,hgt,font,1.48f*sc);
+                label(zh,x,y,1.48f*FMath::Min(1.f,W*.374f/FMath::Max(1.f,space)),cream);
+                FString en=synced?Journal::VoiceLines[phrase].English:words.En;
                 int divide=INDEX_NONE;
                 if(en.Len()>49){
                     divide=en.Find(TEXT(". "));
@@ -1360,7 +1434,7 @@ void ARainHUD::DrawHUD(){
         }else if(S.reading>=3){
             Caption(Player,W,H);
             label(Player->Play->Reader.Paused?TEXT("空格   继续      T   重听      E   收进手记"):TEXT("空格   朗读 / 暂停      T   重听      E   收进手记"),W*.5,H-41*sc,1.035,brass,true);
-        }else if(S.reading>=0)label(TEXT("E    继续调查        T    再听一次"),W*.5,H-62*sc,1.17,brass,true);
+        }else if(S.reading>=0)label(TEXT("E    继续调查        T    再听一次        空格    朗读 / 暂停        N    手记"),W*.5,H-62*sc,1.17,brass,true);
         return;
     }
     if(S.grasping()&&!Player->Play->Arrival.active())return;
@@ -1390,13 +1464,19 @@ void ARainHUD::DrawHUD(){
         label(speech.Zh,cx,y,1.47,FLinearColor(1.,.964,.887,alpha),true);
         label(speech.En,cx,y+39*sc,1.23,FLinearColor(.834,.879,.916,alpha),true);
     }
-    if((S.time<9&&!Player->Play->bVisit&&!greeting.active())||Player->Play->bHelp){
-        label(TEXT("东 岛     /     巨 人 馆"),34*sc,31*sc,1.14,brass);
-        if(!Player->Play->bHelp)label(TEXT("二号候选人    塔"),34*sc,63*sc,1.056,cream);
-        label(TEXT("WASD   行走      鼠标   环顾      E   互动      T   交谈      F   手电      G   看向提示      N   手记      B   昨夜的缆车      H   帮助"),34*sc,H-46*sc,1.08,cream);
+    if((S.time<9&&!Player->Play->bVisit&&!greeting.active()&&Player->Play->Chapter.Cue<0)||Player->Play->bHelp){
+        if(Player->Play->bHelp||!Player->Play->Chapter.Enabled)
+            label(TEXT("东 岛     /     巨 人 馆"),34*sc,31*sc,1.14,brass);
+        label(TEXT("WASD   行走       鼠标   环顾       E   观察       T   交谈       F   手电       G   指引       N   手记       M   复原台       H   帮助       Esc   菜单"),34*sc,H-46*sc,1.08,cream);
         if(Player->Play->bHelp){
-            label(TEXT("Shift   快走      右键   聚焦      M   复原台      C   环绕外景      V   隐藏界面      Esc   选项      ⌘ Q   退出"),34*sc,H-79*sc,1.01,brass);
-            label(FString::Printf(TEXT("调查记录    %d / 5"),S.count()),34*sc,63*sc,1.10,cream);
+            label(TEXT("Shift   快走      右键   聚焦      B   乘坐缆车      C   环绕外景      V   隐藏界面      Esc   暂停      ⌘ Q   退出"),34*sc,H-79*sc,1.01,brass);
+            if(Player->Play->Chapter.Enabled){
+                const auto& task=Player->Play->Study;
+                const FString goalLine=FTheoryDesk::QuestionAt(S,task);
+                label(goalLine,34*sc,105*sc,1.12f,brass);
+            }
+            label(FString::Printf(TEXT("物证    %d / %d       随记    %d       已复原    %d / 3"),S.count(),Player->Play->Study.clueCount(),
+                int(Player->Play->Study.keepsake)+RainWalk::Instrument::Pop(int(Player->Play->Study.scraps)),Player->Play->Study.stage),34*sc,63*sc,1.10,cream);
         }
     }
     if(S.focus>.54f||greeting.active()||S.held>=0)return;
@@ -1428,7 +1508,12 @@ void ARainHUD::DrawHUD(){
     };
     if(Player->CanSpeak()&&Player->Guest)
         prompt(Player->Guest->LookAt()-FVector(0,0,31),TEXT("T"),TEXT("与恋人交谈"),true);
-    if(item>=0&&item<=10){
+    int extra=RainWalk::Observations::find(S);
+    if(extra>=0){
+        auto v=RainWalk::Observations::location(extra);
+        if(!prompt(Site(v.x,v.h,v.z),TEXT("E"),UTF8_TO_TCHAR(RainWalk::Observations::title(extra)),false))
+            label(TEXT("E   俯身观察"),cx,H-65*sc,1.13,cream,true);
+    }else if(item>=0&&item<=10){
         FVector anchor=item==0?Site(.244,2,4.263):
                        item<5?Site(RainWalk::rooms[item-1]+.444,1.294,-4.222):Evidence[item-5];
         if(item==5&&FMath::Sin(S.yaw)<0)anchor.Y*=-1;
@@ -1437,8 +1522,8 @@ void ARainHUD::DrawHUD(){
             prompt(anchor,TEXT("E"),Actions[item],false);
         }
     } else if(!Player->Play->bHelp&&!Player->Play->bVisit&&S.time>9&&
-              (S.count()==5||Player->Play->Invite>0)&&S.count()>=2)
-        label(Player->Play->Study.solved?TEXT("东岛调查完成      ·      P    回看当夜"):TEXT("已有两份手记可供比对      ·      M    复原台"),cx,H-61*sc,1.08,brass,true);
+              (Player->Play->Invite>0||S.guideTime>0||Player->Play->Study.solved)&&S.count()>=2)
+        label(Player->Play->Study.solved?TEXT("东岛调查完成      ·      P    回看当夜      M    复原台"):TEXT("已有手记可供比对      ·      M    复原台"),cx,H-61*sc,1.08,brass,true);
 }
 
 

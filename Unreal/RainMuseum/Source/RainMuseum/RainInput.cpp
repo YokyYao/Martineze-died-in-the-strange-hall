@@ -100,7 +100,7 @@ bool FRainInput::HandleKeyDownEvent(FSlateApplication& App,const FKeyEvent& Ev){
         else if(K==EKeys::Tab&&!Ev.IsAltDown())K=EKeys::Tab;
         else if(K==EKeys::Escape)K=EKeys::Escape;
         else if(Cmd&&(K==EKeys::J||K==EKeys::G||K==EKeys::Q||K==EKeys::R||K==EKeys::Enter||K==EKeys::E||K==EKeys::One||K==EKeys::Two||
-                      K==EKeys::Three||K==EKeys::Four||K==EKeys::Five||K==EKeys::N||K==EKeys::SpaceBar)){}
+                      K==EKeys::Three||K==EKeys::Four||K==EKeys::Five||K==EKeys::Six||K==EKeys::Seven||K==EKeys::Eight||K==EKeys::N||K==EKeys::SpaceBar)){}
         else return false;
     }else if(Ev.IsCommandDown()||Ev.IsAltDown())return false;
     if(!Ev.IsRepeat())Pressed.Add(K);
