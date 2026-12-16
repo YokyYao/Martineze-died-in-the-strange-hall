@@ -58,7 +58,7 @@ def details(who,text,stage=None,n=-1,alt=0):
     mood=stage or ('listen' if str(who)=='2' else 'worry')
     note=SPECIAL.get(n,NOTES[mood])
     base=int(key[:6],16)%1021
-    voice='ryan' if str(who)=='2' else 'vivian'
+    voice='ryan' if str(who)=='2' else 'sohee'
     if alt in (1,4,6):note=NOTES['listen' if str(who)=='2' else 'assure']+' Speak in an intimate, low voice.'
     if alt in (2,5,7):note=NOTES['cable' if str(who)=='2' else 'afraid']
     if alt==8:note=NOTES['hurry']

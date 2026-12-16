@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomMotion.h"
+#include "PageTurn.h"
 #include "Triptych.h"
 // Pure logic, shared with the headless walkthrough test. No language model can mark a case solved.
 namespace RainWalk {
@@ -209,7 +210,7 @@ struct Instrument {
             lastSeen=a.seen;
         }
         if(!(a.survey||a.notes))return;
-        entered+=dt;leaf=sat(leaf+dt/.497f);
+        entered+=dt;leaf=sat(leaf+dt/PageTurn::Duration);
         lean=sat(lean+dt*(window?1.39f:-1.65f));
         zoom+=(goalZoom-zoom)*(1-expf(-10.4f*dt));
         if(stroke<1.f){

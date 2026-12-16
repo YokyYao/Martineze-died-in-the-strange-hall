@@ -1,6 +1,9 @@
 #include "RainWitness.h"
+#include "Companion.h"
 #include "Transit.h"
 #include "Components/PoseableMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -109,6 +112,9 @@ void ARainWitness::BeginPlay(){
     auto dress=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Archive/Actors/SK_Lover.SK_Lover"));
     if(!dress){SetActorHiddenInGame(true);return;}
     Body->SetSkinnedAssetAndUpdate(dress,true);
+    // The garment and curls share a tightly packed 8K atlas. Low mips bleed
+    // across UV islands on her shoulder when the saloon comes into view.
+    Body->PrestreamTextures(24.f,true);
     auto& skeleton=dress->GetRefSkeleton();
     for(int i=0;i<skeleton.GetNum();++i){
         int parent=skeleton.GetParentIndex(i);
@@ -131,12 +137,22 @@ void ARainWitness::BeginPlay(){
     for(int k=0;k<morphs.Num();k++){
         auto id=morphs[k]->GetName();
         UE_LOG(LogTemp,Display,TEXT("RAIN_EXPRESSION %s"),*id);
+        if(id.EndsWith(TEXT("WritingGrip")))WritingGrip=k;
         for(int j=0;j<int(UE_ARRAY_COUNT(Guest::Features));j++)if(id.EndsWith(Guest::Features[j]))Expression[j]=k;
         for(int j=0;j<Cloth.Num();j++)if(id.EndsWith(FString::Printf(TEXT("Fold%02d"),j)))Cloth[j]=k;
     }
     if(Cloth.Contains(-1)||Expression.Contains(-1))
         UE_LOG(LogTemp,Error,TEXT("RainMuseum: incomplete facial, hand or wardrobe blend targets"));
     UE_LOG(LogTemp,Display,TEXT("RAIN_CAST %d joints %d targets %d slots"),Reference.Num(),morphs.Num(),Body->GetNumMaterials());
+}
+void ARainWitness::KeepCostumeSharp(){
+    // Renew only during the performance. Let the atlas stream out again
+    // when the next room has no close character.
+    const float now=float(GetWorld()->GetRealTimeSeconds());
+    if(CostumeRefresh<=now){
+        Body->PrestreamTextures(19.f,true);
+        CostumeRefresh=now+9.f;
+    }
 }
 void ARainWitness::Express(FRainArticulation Lips,float Blink,float Think,float Warmth,float Right,float Left,int Key,float Part,float Walking){
     auto mesh=Cast<USkeletalMesh>(Body->GetSkinnedAsset());
@@ -157,6 +173,7 @@ void ARainWitness::Express(FRainArticulation Lips,float Blink,float Think,float 
                      expressionWeights[Mark::Frown]*express*.681f,expressionWeights[Mark::Breath],expressionWeights[Mark::ChinRaise]*.79f,expressionWeights[Mark::Wince]*active};
     static_assert(UE_ARRAY_COUNT(a)==UE_ARRAY_COUNT(Guest::Features));
     Body->ActiveMorphTargets.Reset();
+    if(Body->MorphTargetWeights.IsValidIndex(WritingGrip))Body->MorphTargetWeights[WritingGrip]=0.f;
     for(int i=0;i<int(UE_ARRAY_COUNT(a));++i){
         int k=Expression[i];
         if(k>=0&&k<Body->MorphTargetWeights.Num()&&morphs.IsValidIndex(k)){
@@ -186,14 +203,17 @@ bool ARainWitness::WithinReach(const FVector& Eye,const FVector& Forward) const 
     return Ready()&&Eye.Y>-213&&Eye.Y<226&&Eye.X<386&&Eye.X>-278&&
         Distance(Eye)<251&&FVector::DotProduct((LookAt()-Eye).GetSafeNormal(),Forward)>.515;
 }
-void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticulation Mouth,float SampleTime,int Topic,float At,bool Passenger){
+void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticulation Mouth,float SampleTime,int Topic,float At,bool Passenger,
+                           const Voyage::FCompanion* Companion){
     using namespace Guest;
+    if(DrawingPencil&&DrawingPencil->IsVisible())DrawingPencil->SetVisibility(false);
+    if(!IsHidden()&&Distance(Eye)<370.)KeepCostumeSharp();
     if(!Ready()||Reference.Num()!=Body->BoneSpaceTransforms.Num())return;
     LastStep=-1;
     float previousPatrol=Patrol;
     bool frozen=SampleTime>=0;
     float beforeGaze=Gaze,beforeSettle=Settle;
-    if(frozen){if(!Passenger)Life=Patrol=SampleTime;}
+    if(frozen){if(!Passenger&&!Companion)Life=Patrol=SampleTime;}
     else{
         Life+=dt;
         bool corridor=Eye.X>2&&Eye.X<215&&FMath::Abs(Eye.Y+151)<82;
@@ -201,13 +221,28 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
         Patrol+=dt*Speed;
     }
     float now=Passenger?7.823f:FMath::Fmod(Patrol,22.f);
+    if(Companion)now=7.f;
     float walkTime=now<11.f?now-3.11f:now-14.04f;
     float u=FMath::Clamp((walkTime-WalkStart)/WalkDuration,0.f,1.f);
     float weight=S(-.53f,.064f,walkTime)*S(2.51f,1.96f,walkTime);
     float grounded=S(-.69f,WalkStart,walkTime)*S(2.626f,2.375f,walkTime);
     int count=UE_ARRAY_COUNT(Stride);
-    float raw=u*(count-1);int i=FMath::Clamp((int)raw,0,count-2);
+    float raw=u*(count-1);
+    if(Companion){
+        // Two consecutive contacts of the same boot in the captured stride.
+        // Sample by measured root travel instead of elapsed wall time.
+        constexpr int First=35,Last=105;
+        static_assert(Last<UE_ARRAY_COUNT(Stride));
+        const float span=Stride[Last].advance-Stride[First].advance;
+        const float progress=Stride[First].advance+FMath::Fmod(Companion->Distance/138.66f,span);
+        int k=First;
+        while(k+1<Last&&Stride[k+1].advance<progress)++k;
+        raw=k+FMath::Clamp((progress-Stride[k].advance)/FMath::Max(.0001f,Stride[k+1].advance-Stride[k].advance),0.f,1.f);
+    }
+    int i=FMath::Clamp((int)raw,0,count-2);
     auto& a=Stride[i];auto& b=Stride[i+1];float f=raw-i;
+    const float Seam=Companion?S(92.f,105.f,raw):0.f;
+    const int Earlier=FMath::Max(0,i-70);
     float d=FMath::Lerp(a.advance,b.advance,f);
     if(now>=11)d=1-d;
     FVector origin=position(d);
@@ -220,6 +255,10 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
         origin=FVector(33.,47.,-194.83);
         yaw=-1.417-.554*listening+1.105*RainWalk::fade((SampleTime-8.041f)/6.18f);
     }
+    if(Companion){
+        origin=Companion->Feet;
+        yaw=FMath::DegreesToRadians(Companion->Heading);
+    }
     FVector toEye=Eye-origin;
     float dist=toEye.Size2D();
     float attention=(bTalking?1.f:S(298,121,dist))*(Eye.X<394?1.f:0.f);
@@ -228,6 +267,11 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
     weight*=1-Settle;
     grounded*=1-Settle;
     float pivotLoad=pivot.Weight*(1-Settle);
+    if(Companion){
+        weight=grounded=Companion->Weight;
+        pivotLoad=0.f;
+        attention=.79f*(1.f-weight);
+    }
     if(!frozen&&!Passenger&&!bTalking&&pivotLoad>.8f&&Speed>.51f){
         // The quieter shuffle is emitted on loading the second foot.
         for(const auto& change:CompassTurns){
@@ -244,6 +288,7 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
     float proximity=FMath::Min(1.f,attention*(1-weight*.763f));
     float desired=FMath::Atan2(toEye.Y,toEye.X);
     float diff=FMath::UnwindRadians(desired-float(yaw));
+    if(Companion)diff=FMath::Clamp(diff,-.56f,.56f);
     float goal=diff*proximity;
     // Keep interpolation local at the back-facing seam, without accumulating full turns.
     if(proximity>.8f&&FMath::Abs(diff)>PI-.525f&&FMath::Abs(Gaze)>1.42f&&Gaze*diff<0)
@@ -253,11 +298,12 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
     if(bTalking)turn=Gaze*.727f;
     FQuat world=Z(yaw-PI*.5+turn);
     float sideShift=grounded*FMath::Lerp(a.across,b.across,f);
+    if(Seam>0)sideShift=FMath::Lerp(sideShift,grounded*FMath::Lerp(Stride[Earlier].across,Stride[Earlier+1].across,f),Seam);
     if(pivotLoad>0)sideShift=FMath::Lerp(sideShift,FMath::Lerp(pivot.Left->Side,pivot.Right->Side,pivot.Part),pivotLoad);
     origin+=world.RotateVector(FVector(sideShift,0.,0.));
     SetActorLocationAndRotation(origin,world);
     float glance=Gaze-turn;
-    float t=Passenger?SampleTime:Life;
+    float t=(Passenger||Companion)?SampleTime:Life;
     // Finish both reaches before the cycle wraps, with time for a small pause at contact.
     float curious=(S(.01f,.948f,now)*S(2.127f,1.137f,now)+S(18.117f,19.51f,now)*S(21.86f,20.04f,now))*(1-proximity);
     float musing=pulse(now,9.26,1.813)*(1-proximity);
@@ -347,11 +393,13 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
     }
     for(int j=0;j<14;j++){
         auto capture=between(a.q[j],b.q[j],f);
+        if(Seam>0)capture=between(capture,between(Stride[Earlier].q[j],Stride[Earlier+1].q[j],f),Seam);
         bool leg=j==0||(j>=4&&j<=7)||j>=10;
         pose[j]=between(pose[j],capture,leg?grounded:weight);
     }
     pose[14]=Z(.061*FMath::Sin(t*3.73)*weight)*pose[14];
     float rise=FMath::Lerp(.13f*FMath::Sin(1.97*t),FMath::Lerp(a.rise,b.rise,f),grounded);
+    if(Seam>0)rise+=grounded*Seam*(FMath::Lerp(Stride[Earlier].rise,Stride[Earlier+1].rise,f)-FMath::Lerp(a.rise,b.rise,f));
     if(pivotLoad>0.f){
         // The eyes lead, the shoulders follow, and the hem turns last.
         float lead=pivot.Sign*pivotLoad*FMath::Sin(PI*pivot.Phase);
@@ -463,5 +511,6 @@ void ARainWitness::Perform(float dt,const FVector& Eye,bool bTalking,FRainArticu
     Express(Mouth,blink,FMath::Min(.91f,unease),FMath::Min(.87f,warmth),right,left,
             changing?pivot.DrapeKey:i,changing?pivot.Part:f,changing?pivotLoad:grounded);
     Body->MarkRefreshTransformDirty();
-    if(Passenger){Gaze=beforeGaze;Settle=beforeSettle;Starting=true;}
+    if(Passenger||Companion){Gaze=beforeGaze;Settle=beforeSettle;Starting=true;}
 }
+#include "PassengerSketch.h"

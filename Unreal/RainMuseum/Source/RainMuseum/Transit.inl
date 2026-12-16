@@ -34,8 +34,10 @@ void ARainPlayer::TransitAudio(){
 }
 void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
     auto& D=*Play;auto& Q=D.Ride;
-    bool active=Q.available&&D.bAerial&&!D.Study.playback;
+    bool active=Q.available&&D.bAerial&&!D.Study.playback&&!D.Route.alighted();
     const bool inside=active&&Q.seated;
+    const bool embarked=D.Chapter.Enabled&&D.Route.islandRide();
+    const bool fair=D.Chapter.Enabled&&D.Route.active()&&D.Chapter.Mode!=FEastChapter::Title&&(D.Route.bright()||D.Route.ship());
     if(auto Shell=D.Get(TEXT("SM_GiantExterior"))){
         bool show=D.bAerial&&!Shell->IsHidden();
         bool reveal=show&&D.Study.playback&&D.Review.view(D.Flight)==RainWalk::Winding::Elevation;
@@ -56,11 +58,11 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
     bool watching=D.Study.playback&&D.bAerial&&D.Review.view(D.Flight)==RainWalk::Winding::Elevation;
     if(active||watching||D.bNightPass){
         auto lift=[&](float t,float width){return FMath::Exp(-FMath::Square((D.Flight-t)/width));};
-        float flare=active?Q.storm(D.Flight):watching?.61f*lift(3.56f,.79f)+.43f*lift(9.324f,1.87f)+.62f*lift(11.69f,.62f)+.81f*lift(19.06f,.83f):0.f;
+        float flare=fair?0.f:active?Q.storm(embarked?D.Route.T+10.2f-Voyage::FCrossingRide::NightLead:D.Flight):watching?.61f*lift(3.56f,.79f)+.43f*lift(9.324f,1.87f)+.62f*lift(11.69f,.62f)+.81f*lift(19.06f,.83f):0.f;
         bool scene=active||watching;
         for(auto instance:TransitSurfaces)if(instance)
-            instance->SetVectorParameterValue(TEXT("Transit"),FLinearColor(flare,scene?1.f:0.f,D.Flight));
-        if(auto moon=D.Offshore.Get())moon->GetLightComponent()->SetIntensity(D.NightLight*(scene?(inside?1.493f:2.438f)+4.23f*flare:1.f));
+            instance->SetVectorParameterValue(TEXT("Transit"),FLinearColor(flare,scene&&!fair?1.f:0.f,embarked?D.Route.T:D.Flight));
+        if(auto moon=D.Offshore.Get();moon&&!fair)moon->GetLightComponent()->SetIntensity(D.NightLight*(scene?(inside?1.493f:2.438f)+4.23f*flare:1.f));
         D.bNightPass=scene;
     }
     if(active!=D.bSaloon){
@@ -76,9 +78,12 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
     if(Traveller)Traveller->SetVisibility(dressed&&active&&(!inside||portrait));
     D.Visible(TEXT("SM_CabinTower"),!dressed&&active&&!inside);
     // Drops outside the carriage are drawn on the glazing in its local texture space.
-    D.Visible(TEXT("SM_Rain"),!inside);
-    D.Visible(TEXT("RainLoop"),!inside);
-    if(!active)return;
+    D.Visible(TEXT("SM_Rain"),!fair&&!inside);
+    D.Visible(TEXT("SM_WetGlass"),!fair);
+    D.Visible(TEXT("SM_Droplets"),!fair);
+    if(D.Route.alighted())D.Visible(TEXT("SM_Cabin"),false);
+    D.Visible(TEXT("RainLoop"),!fair&&!inside);
+    if(!active||embarked)return;
     float t=D.Flight;
     float east=Q.position(t);
     FVector centre=Site(east,Q.height(east),6.7);
@@ -149,4 +154,3 @@ void ARainPlayer::PlaceCabin(FVector& Cam,FRotator& Look,float& Fov){
     D.FocusPlane=FMath::Lerp(523.f,float(FVector::Dist(face,Cam)-2.9),hold);
     D.BlurFraction=.0077f*hold;
 }
-

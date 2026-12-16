@@ -35,6 +35,8 @@ public:
     void FreeQuestion(const FString& text,int Show=0);
     void ShowRecords(bool Past);
     void Present(int Number);
+    int FocusedExhibit()const{return Subject;}
+    void FollowUp();
     static constexpr int ExhibitCount=8;
     const FString& Quote(int Index)const{
         static const FString None;
@@ -74,6 +76,16 @@ private:
     TArray<FString> Heard;
     FString Testimony[ExhibitCount],NextMemory;
     int PendingMenu=-1;
+    int Subject=0,SubjectChoice=0;
+    FString HeardFirst,LastSubjectReply;
+    TArray<FString> PendingReplies;
+    bool bRehearsal=false;
+    void CueExchange(const FString& Ask,const FString& First,const FString& Second,int Menu,bool Replay);
+    bool NextCue();
+    bool PlayHistory(int Index,bool Play);
+    void EndTake();
+    void SubjectAction(int Action);
+    void ReturnToTopics();
     int Exhibit=0,Link=0,LogOffset=0,RecordChoice=0;
     bool bExhibits=false,bHistory=false;
     void RecordExchange();

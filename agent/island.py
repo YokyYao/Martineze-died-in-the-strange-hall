@@ -135,9 +135,11 @@ def recall(data,engine=None):
     topic=topic_of(q,bool(seen&8),seen)
     history=recent(data)
     prev,last=PAST.get(history[-1][1],('',None)) if history else ('',None)
-    if last and data.get('heard'):
+    if history and data.get('heard'):
         key=data['heard'][-1]
-        if isinstance(key,str) and key in ALL and ALL[key][1]==last:prev,last=ALL[key]
+        # A two-part opener is one transcript row. An ellipsis refers to
+        # the last delivered line, not to a fabricated concatenated memory.
+        if isinstance(key,str) and key in ALL and history[-1][1].endswith(ALL[key][1][0]):prev,last=ALL[key]
     if last and bank.gate(prev,seen)!=prev:prev,last='',None
     exhibit=int(data.get('exhibit',0))
     cue=False
@@ -151,6 +153,9 @@ def recall(data,engine=None):
         elif re.search(bank.REPEAT,q,re.I):
             if last:return prev,[last]
             topic='limits'
+        elif topic not in ('theory','unsure') and (point:=bank.about_page(int(data.get('subject',0)),q,seen)):
+            particular,index=point
+            return particular,[MEMORY[particular][index]]
         else:
             # A short ellipsis picks up her actual last reply. A new concrete
             # subject (e.g. "那报告几点写的") wins over the previous turn.

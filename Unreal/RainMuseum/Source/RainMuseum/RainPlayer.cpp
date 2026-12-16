@@ -11,12 +11,23 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Misc/ScopeExit.h"
+#include "Async/Async.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
 #include "GenericPlatform/ICursor.h"
 #include "RoomMotion.h"
 #include "EastChapter.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Components/SkyLightComponent.h"
+#include "Engine/TextureCube.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/SkyLight.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Passage.h"
+#include "NightFittings.h"
 #include "Misc/Crc.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
@@ -102,6 +113,7 @@ struct FRainRuntime
 {
     RainWalk::Walk Room;
     FEastChapter Chapter;
+    Voyage::Passage Route;
     FTraceScene Traces;
     FGazeChange Bridge;
     RainWalk::Arrival Arrival;
@@ -151,14 +163,44 @@ struct FRainRuntime
     TMap<FName,FTransform> Rest;
     bool bHelp=false,bInputReady=false,bClean=false,bSilent=false,bAerial=false;
     float Flight=0,Clock=0,Recall=0;
+    struct FCabinSound{
+        bool Looking=false,Sailing=false,Stroke=false;
+        float Track[3]={},Transfer=0,Sketch=0;
+        int64 TickSecond=-1;
+        int Cue=-1,Visit=-1;
+    } CabinSound;
+    struct FSoundSpot {
+        float Mix[13]={},Playtime[13]={},Duck=1.f,LastT=-1.f,Read=-1.f;
+        int Started[13]={},Line=-1,Exam=-1,Serial=-1;
+        bool Paused=false,Dropping=false,Live[13]={};
+    } Spot;
+    struct FWatch {
+        bool Open=false,Pointing=false,SuppressAlt=false;
+#if !UE_BUILD_SHIPPING
+        bool TestPointer=false;
+#endif
+        float Zoom=0.f;
+        int Title=-1;
+        float Age=0.f;
+    } Watch;
     int Test=-1,Frames=0,Step=0,Stride=1,Shot=-1;
     FString ShotDir;
     FDelegateHandle ReviewHandle;
     int SavedFrames=0;
     bool bVisit=false;
 #if !UE_BUILD_SHIPPING
-    bool bPortrait=false,bInquiryVisit=false,bChapterTake=false;
-    int ExtraFrames=0;
+    bool bPortrait=false,bInquiryVisit=false,bChapterTake=false,bCaptureSound=false,bMixLog=false;
+    int ExtraFrames=0,AfterTitle=0;
+    FKey RollKey;int RollClock=0,RollWait=0,RollState=-1,RollWarm=0;
+    bool RollWalk=false;
+    TArray<TFuture<bool>> Printing;
+    void CollectFrames(int32 remain){
+        while(Printing.Num()>remain){
+            const bool saved=Printing[0].Get();
+            if(!saved)UE_LOG(LogTemp,Error,TEXT("CROSS_FAIL saving a frame"));
+            Printing.RemoveAt(0);
+        }
+    }
     int PromptCount=0,PromptAt=-1,WaveCount=0;
 #endif
     int Measure=-1,VisitStart=0,VisitEnd=2040;
@@ -197,6 +239,7 @@ struct FRainRuntime
 #include "ChapterVisit.inl"
 #endif
 using namespace Archive;
+#include "Refit.inl"
 #include "TraceScene.inl"
 #include "Lever.inl"
 #include "Transit.inl"
@@ -207,11 +250,19 @@ using namespace Archive;
 #include "Controls.inl"
 #include "KeyVisit.inl"
 #include "CaseFile.inl"
+#include "FerrySound.inl"
+#include "ChannelScore.inl"
+#include "PassageFlow.inl"
+#include "Companion.inl"
+#include "PassageScene.inl"
 #include "ChapterScene.inl"
 #include "ChapterFlow.inl"
 #include "WindowType.inl"
+#include "Wayfinding.inl"
+#include "PocketWatch.inl"
 #include "ChapterHUD.inl"
 #include "VisitSlice.inl"
+#include "PassageCheck.inl"
 ARainMode::ARainMode(){
     DefaultPawnClass=ARainPlayer::StaticClass();
     HUDClass=ARainHUD::StaticClass();
@@ -276,6 +327,8 @@ void ARainPlayer::BeginPlay(){
         if(auto Proxy=A->GetStaticMeshComponent()->GetSceneProxy())if(Proxy->IsNaniteMesh())++clusterCount;
     }
     UE_LOG(LogTemp,Display,TEXT("RAIN_SURFACES %d virtualized meshes"),clusterCount);
+    RefitInteriors(*Play,GetWorld());
+    NightFittings::Install(*Play);
     FitGloves();InstallInserts();
     Play->Traces.Load(this);
     Examination=NewObject<UPointLightComponent>(this);
@@ -385,6 +438,11 @@ void ARainPlayer::BeginPlay(){
     }
 #endif
     Play->bSilent=FParse::Param(FCommandLine::Get(),TEXT("NoSound"));
+#if !UE_BUILD_SHIPPING
+    Play->bMixLog=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainMixLog"));
+    Play->bCaptureSound=Play->bMixLog||FParse::Param(FCommandLine::Get(),TEXT("RainChannelTake"));
+#endif
+    LoadFerrySound();LoadChannel();
     if(!Play->bSilent){
         for(const auto* Material:{TEXT("Wet"),TEXT("Slate"),TEXT("Wood"),TEXT("Cloth"),TEXT("Heel"),TEXT("Run")}){
             for(int i=0;i<6;++i){
@@ -435,15 +493,49 @@ void ARainPlayer::BeginPlay(){
     UE_LOG(LogTemp,Display,TEXT("RAIN_PLAY loaded %d tagged objects and %d sounds"),Play->Actors.Num(),Cues.Num()+(Interview?Interview->Cues.Num():0));
     auto& C=Play->Chapter;
     C.bRun=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainSlice"));
+    C.bRun|=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainPassage"));
     C.Enabled=C.bRun||(Play->Test<0&&Play->Shot<0&&!Play->bVisit&&!Play->bValidation);
     if(C.Enabled){
         Inscription=Lettering();
-        if(!C.bRun&&ChapterLoad(false))OpenTitle();
-        else StartCase(false);
+        C.bVoyageTest=Play->bValidation&&FParse::Param(FCommandLine::Get(),TEXT("RainPassage"));
+#if !UE_BUILD_SHIPPING
+        if(C.bVoyageTest&&!Play->ShotDir.IsEmpty()&&FParse::Param(FCommandLine::Get(),TEXT("RainPrintFrames"))){
+            // Lossless editorial output only. Bounded PNG workers keep the
+            // GPU free to draw the next frame without consuming endless RAM.
+            Play->ReviewHandle=UGameViewportClient::OnScreenshotCaptured().AddWeakLambda(this,[this](int32 W,int32 H,const TArray<FColor>& Data){
+                if(!Play||W*H==0||Data.Num()!=W*H)return;
+                const auto filename=Play->ShotDir/FPaths::GetCleanFilename(FScreenshotRequest::GetFilename());
+                Play->CollectFrames(3);
+                Play->Printing.Add(Async(EAsyncExecution::ThreadPool,[W,H,filename,pixels=Data](){
+                    TArray64<uint8> png;FImageUtils::PNGCompressImageArray(W,H,pixels,png);
+                    return png.Num()>0&&FFileHelper::SaveArrayToFile(png,*filename);
+                }));
+            });
+        }
+#endif
+        LoadPassage();
+        // The articulated actors update BoneSpaceTransforms directly. Keep
+        // their shadows live without redrawing every fixed wall lamp per frame.
+        for(TActorIterator<AActor> it(GetWorld());it;++it){
+            TInlineComponentArray<UPoseableMeshComponent*> bodies;
+            it->GetComponents(bodies);
+            for(auto* body:bodies)if(IsValid(body)){
+                body->ShadowCacheInvalidationBehavior=EShadowCacheInvalidationBehavior::Always;
+                body->MarkRenderStateDirty();
+            }
+        }
+        SavePassage(true);
+        if(C.bVoyageTest)ChangePassage(0);
+        else if(C.bRun)StartCase(false);
+        else if(ChapterLoad(false)||Play->Route.started())OpenTitle();
+        else ChangePassage(0);
     }else UpdateSet();
 }
 void ARainPlayer::EndPlay(const EEndPlayReason::Type Reason){
     ChapterSave(true);
+#if !UE_BUILD_SHIPPING
+    if(Play)Play->CollectFrames(0);
+#endif
     if(Play&&Play->ReviewHandle.IsValid())UGameViewportClient::OnScreenshotCaptured().Remove(Play->ReviewHandle);
     if(Play&&Play->Desk)Play->Desk->Exit(nullptr);
     if(Interview)Interview->Leave();
@@ -456,6 +548,10 @@ void ARainPlayer::EndPlay(const EEndPlayReason::Type Reason){
     if(IsValid(TransitVoice))TransitVoice->Stop();
     for(auto Track:Atmos)if(IsValid(Track))Track->Stop();
     Atmos.Reset();
+    for(auto track:Ferry)if(IsValid(track))track->Stop();
+    Ferry.Reset();
+    for(auto track:ChannelBeds)if(IsValid(track))track->Stop();
+    ChannelBeds.Reset();ChannelSources.Reset();
     if(IsValid(ThoughtVoice))ThoughtVoice->Stop();
     if(IsValid(ThresholdVoice))ThresholdVoice->Stop();
     if(IsValid(Guest)&&Reason==EEndPlayReason::Destroyed)Guest->Destroy();
@@ -466,6 +562,10 @@ void ARainPlayer::Sound(FName Name,float Level,float Pitch){
 #if !UE_BUILD_SHIPPING
     if(Play->Shot>=0&&Play->Shot<4&&Play->Frames>=0)
         UE_LOG(LogTemp,Display,TEXT("RAIN_FOLEY %d %s %.4f %.4f"),Cuts[Play->Shot]+Play->Frames,*Name.ToString(),Level,Pitch);
+#endif
+#if !UE_BUILD_SHIPPING
+    if(Play->bCaptureSound&&Play->Chapter.bVoyageTest)
+        UE_LOG(LogTemp,Display,TEXT("CHANNEL_FX %d %s %.6f %.6f"),Play->Chapter.Visits-1,*Name.ToString(),Level,Pitch);
 #endif
     if(Play->bVisit)UE_LOG(LogTemp,Display,TEXT("VISIT_SOUND %d %s %.3f %.3f"),Play->VisitFrame,*Name.ToString(),Level,Pitch);
     bool privateVoice=Name.ToString().StartsWith(TEXT("insight"));
@@ -550,7 +650,17 @@ void ARainPlayer::Tick(float DeltaSeconds){
     }
     auto& S=Play->Room;
     float dt=Play->bKeyVisit?1.f/30.f:FMath::Min(DeltaSeconds,.075f);
-    if(Play->Chapter.bRun){dt=1.f/30.f;VisitSlice();}
+    if(Play->Chapter.bRun){dt=1.f/30.f;if(Play->Chapter.bVoyageTest)CheckPassage();else VisitSlice();}
+    ON_SCOPE_EXIT { if(Play){FerryMix(dt);ChannelMix(dt);} };
+    // One sample for all routes, including the magnified dial. Wall time is
+    // independent of physics substeps, frame rate and the camera's capped dt.
+    if(Play->Chapter.Enabled){
+        auto& V=Play->Route;
+        const auto& C=Play->Chapter;
+        const bool running=C.active()&&!V.Holding&&!Play->Prefs.open&&Play->Watch.Title<0;
+        V.Time+=V.Movement.advance(FPlatformTime::Seconds(),running,C.bRun);
+    }
+    if(TimepieceInput(dt))return;
     if(ChapterTick(dt))return;
     if(Play->bVisit){
         auto& D=*Play;
@@ -655,7 +765,7 @@ void ARainPlayer::Tick(float DeltaSeconds){
         if((Hit(EKeys::C)||Hit(EKeys::B))&&S.target<0){SetFlight(true,false,Hit(EKeys::B));}
         if(Hit(EKeys::F))S.torch=!S.torch;
         if(!Play->bAerial&&Play->Test<0){
-            float MX=0,MY=0;PC->GetInputMouseDelta(MX,MY);
+            float MX=0,MY=0;if(!Interface||Interface->MayTurn())PC->GetInputMouseDelta(MX,MY);
             if(FMath::Abs(MX)+FMath::Abs(MY)>.0001f)S.turn(MX*.89f,MY*.89f);
             S.w=Down(EKeys::W);S.a=Down(EKeys::A);S.s=Down(EKeys::S);S.d=Down(EKeys::D);
             S.left=Down(EKeys::Left);S.right=Down(EKeys::Right);S.up=Down(EKeys::Up);S.down=Down(EKeys::Down);
@@ -794,7 +904,7 @@ void ARainPlayer::UpdateSet(){
     D.Visible(TEXT("SM_Maquette"),!Cutout);
     D.Visible(TEXT("SM_Atelier"),!Cutout);
     D.Visible(TEXT("SM_BlackPlate"),!D.Study.solved);
-    D.Visible(TEXT("SM_Porch"),!D.bAerial);
+    D.Visible(TEXT("SM_Porch"),!D.Chapter.Enabled&&!D.bAerial);
     D.Visible(TEXT("SM_GiantExterior"),D.bAerial);
     D.Visible(TEXT("SM_Investigation"),!D.bAerial);
     D.Visible(TEXT("SM_Glove"),false);D.Visible(TEXT("SM_Cuff"),false);
@@ -856,7 +966,12 @@ void ARainPlayer::UpdateSet(){
 #if !UE_BUILD_SHIPPING
     if(D.Shot>=0)Travel(D,cam,gaze,fov);
 #endif
-    if(Guest&&Guest->Ready()){
+    const bool separateCast=D.Chapter.Enabled&&D.Route.active()&&D.Route.State!=Voyage::Stage::Tour;
+    // The saloon and companion sequences manage their own actor visibility.
+    // Avoid unregistering and revealing the same mesh once per render frame.
+    if(separateCast&&Guest&&!D.Route.islandRide()&&((!D.Route.ship()&&!D.Route.patrol())||
+       D.Chapter.Mode==FEastChapter::Title))Guest->SetActorHiddenInGame(true);
+    if(!separateCast&&Guest&&Guest->Ready()){
         Guest->SetActorHiddenInGame((D.bAerial&&(D.Study.playback||!D.Ride.available))||S.survey||S.notes);
         const int proof=D.Mark();
         const bool portrait=proof>=76&&proof<=83;
@@ -954,6 +1069,7 @@ void ARainPlayer::UpdateSet(){
     if(D.bAerial&&!D.Study.playback)D.Lighting(true);
     PlaceCabin(cam,gaze,fov);
     ChapterScene(cam,gaze,fov);
+    if(D.Chapter.Enabled)DrawPassageView(D.Chapter.bRun?1.f/30.f:FMath::Min(.075f,GetWorld()->GetDeltaSeconds()),cam,gaze,fov);
     if(Guest&&Interview&&Interview->InConversation()){
         D.FocusPlane=FMath::Max(35.,FVector::Dist(cam,Guest->LookAt())-2.7);
         D.BlurFraction=.0107f*RainWalk::fade((Interview->Blend-.121f)/.798f);
@@ -967,7 +1083,11 @@ void ARainPlayer::UpdateSet(){
     auto& Lens=View->PostProcessSettings;
     const bool fine=S.held>=0||S.target>=3||D.Chapter.Look.at>=0;
     Lens.bOverride_MotionBlurAmount=fine||D.Chapter.Enabled;
-    Lens.MotionBlurAmount=fine?.057f:D.Chapter.film()?.211f:.123f;
+    // The prologue cuts between a moving deck and a fixed shore. A shutter
+    // spanning that change projects the just-departed rig into the sky.
+    // Use the same shutter while the ship passes to first person. On Metal,
+    // switching motion-vector passes at the title could flash green tiles.
+    Lens.MotionBlurAmount=D.Route.active()?0.f:fine?.057f:D.Chapter.film()?.211f:.123f;
     bool distant=D.bAerial&&(D.Study.playback?(D.Review.view(D.Flight)==RainWalk::Winding::Elevation):!D.Ride.seated);
     float bias=distant?(D.Study.playback?.874f:.695f):0.f;
     Lens.bOverride_AutoExposureBias=distant||D.Prefs.brightness!=0;
@@ -975,6 +1095,15 @@ void ARainPlayer::UpdateSet(){
         Lens.bOverride_AutoExposureBias=true;
         if(D.Chapter.Shot==5||D.Chapter.Shot==6)bias-=1.31f;
         if(D.Chapter.Shot>=7)bias+=.37f;
+    }
+    if(D.Route.active()&&D.Chapter.Mode!=FEastChapter::Title){Lens.bOverride_AutoExposureBias=true;bias+=D.Route.ship()?-.154f:D.Route.bright()?(D.Route.islandRide()?-.201f:.085f):D.Route.inverted()?-1.37f:.54f;}
+    if(D.Chapter.Mode!=FEastChapter::Title){
+        if(D.Route.leaving()&&D.Route.Departure>=.91f)bias=-.452f;
+        if(D.Route.State==Voyage::Stage::Storm){
+            if(D.Route.T<Voyage::FCrossingRide::NightLead)bias=.192f;
+            else if(D.Route.alighted())bias=-.581f;
+        }
+        if(D.Route.State==Voyage::Stage::Land&&D.Route.alighted())bias+=.073f;
     }
     Lens.AutoExposureBias=-.08f+.192f*D.Prefs.brightness+bias;
     bool optical=D.FocusPlane>3.f&&D.BlurFraction>.00015f;
@@ -987,7 +1116,7 @@ void ARainPlayer::UpdateSet(){
         Lens.DepthOfFieldSensorWidth=36.f;
         Lens.DepthOfFieldFstop=FMath::Clamp(focal*focal/(36.f*D.FocusPlane*10.f*D.BlurFraction),1.87f,32.f);
     }
-    if(D.Test<0&&D.Shot<0&&!D.Chapter.film()&&!D.Chapter.menu()){
+    if(!D.Route.active()&&D.Test<0&&D.Shot<0&&!D.Chapter.film()&&!D.Chapter.menu()){
         int mode=S.notes?FGazeChange::Book:S.survey?FGazeChange::Model:!D.bAerial?FGazeChange::Room:
                  D.Study.playback?FGazeChange::Replay+D.Review.view(D.Flight):
                  D.Ride.seated?FGazeChange::Boat:FGazeChange::Air;
@@ -996,6 +1125,13 @@ void ARainPlayer::UpdateSet(){
     }
     SetActorLocationAndRotation(cam,gaze);
     View->SetFieldOfView(fov);
+    // Hold the torch low against the reveal. Rain stays lit by the exterior
+    // lanterns, never by a near-field cone striking its own glass.
+    const bool through=D.Route.patrol()&&D.Route.Exam>=0&&D.Route.Exam<4;
+    Flash->SetAffectTranslucentLighting(!through);
+    Flash->SetVolumetricScatteringIntensity(through?.096f:.354f);
+    Flash->SetSpecularScale(through?.21f:.784f);
+    Flash->SetIntensity(D.Route.inverted()?(D.Route.Grip>=0?18.f:through?54.f:70.f):436.f);
     Flash->SetVisibility(((S.torch&&!D.Chapter.film())||(D.Chapter.Mode==FEastChapter::Opening&&D.Chapter.Shot>=5&&D.Chapter.Shot<=6))&&!D.bAerial&&!S.survey&&!S.notes&&!(Interview&&Interview->InConversation()));
 }
 
@@ -1134,7 +1270,7 @@ void ARainPlayer::CheckShot(){
         if(R.Frames==1){
             constexpr int discoveries[]={0,0,7,23,31,0};
             constexpr int choice[]={2,2,0,1,0,0};
-            constexpr int expected[]={24,24,30,34,10,20};
+            constexpr int expected[]={4,4,0,2,0,0};
             const int j=Shot-60;
             Interview->Answered=j<2?RainWalk::Conversation::flag(4):j==5?RainWalk::Conversation::flag(0):0;
             Interview->Enter(discoveries[j],true);
@@ -1260,8 +1396,12 @@ void ARainHUD::DrawHUD(){
     if(!Player||!Player->Play)return;
     if(Player->Interface)Player->Interface->ClearTargets();
     ON_SCOPE_EXIT {
+        if(Canvas&&Player->Play->Watch.Title>=0)Frontispiece(Player,Canvas->SizeX,Canvas->SizeY);
+        else if(Canvas&&Player->CanReadTime())ShowTimepiece(Player,Canvas->SizeX,Canvas->SizeY);
         if(Player->Interface&&Canvas)Player->Interface->Pointer(this,Canvas->SizeX,Canvas->SizeY);
     };
+    if(Player->Play->Watch.Title>=0||Player->Play->Watch.Zoom>.001f)return;
+    if(Player->Play->Chapter.Enabled&&!Timepiece.Num())LoadTimepiece();
     if(Player->Play->Chapter.Enabled&&DrawChapter(Player,Canvas->SizeX,Canvas->SizeY))return;
     if(Player->Play->Bridge.Shade>.001f){
         DrawRect(FLinearColor(.001f,.002f,.003f,Player->Play->Bridge.Shade),0,0,Canvas->SizeX,Canvas->SizeY);
@@ -1439,7 +1579,7 @@ void ARainHUD::DrawHUD(){
     }
     if(S.grasping()&&!Player->Play->Arrival.active())return;
     float cx=W*.5,cy=H*.5;
-    DrawRect(cream,cx-1.5*sc,cy-1.5*sc,3*sc,3*sc);
+    Pinpoint(cx,cy,sc);
     if(S.guideTime>0){
         FVector2D p;
         if(PlayerOwner->ProjectWorldLocationToScreen(Site(S.guideX,S.guideY,S.guideZ),p)){
@@ -1464,66 +1604,42 @@ void ARainHUD::DrawHUD(){
         label(speech.Zh,cx,y,1.47,FLinearColor(1.,.964,.887,alpha),true);
         label(speech.En,cx,y+39*sc,1.23,FLinearColor(.834,.879,.916,alpha),true);
     }
-    if((S.time<9&&!Player->Play->bVisit&&!greeting.active()&&Player->Play->Chapter.Cue<0)||Player->Play->bHelp){
-        if(Player->Play->bHelp||!Player->Play->Chapter.Enabled)
-            label(TEXT("东 岛     /     巨 人 馆"),34*sc,31*sc,1.14,brass);
+    if(S.time<9&&!Player->Play->bVisit&&!greeting.active()&&Player->Play->Chapter.Cue<0&&!Player->Play->bHelp)
+        Etch(TEXT("H    操作"),W-48*sc,H-38*sc,1.018f*sc,cream,1);
+    if(Player->Play->bHelp){
+        label(TEXT("Tab   查看怀表       按住 Option   显示鼠标"),177*sc,31*sc,1.14,brass);
         label(TEXT("WASD   行走       鼠标   环顾       E   观察       T   交谈       F   手电       G   指引       N   手记       M   复原台       H   帮助       Esc   菜单"),34*sc,H-46*sc,1.08,cream);
-        if(Player->Play->bHelp){
-            label(TEXT("Shift   快走      右键   聚焦      B   乘坐缆车      C   环绕外景      V   隐藏界面      Esc   暂停      ⌘ Q   退出"),34*sc,H-79*sc,1.01,brass);
-            if(Player->Play->Chapter.Enabled){
-                const auto& task=Player->Play->Study;
-                const FString goalLine=FTheoryDesk::QuestionAt(S,task);
-                label(goalLine,34*sc,105*sc,1.12f,brass);
-            }
-            label(FString::Printf(TEXT("物证    %d / %d       随记    %d       已复原    %d / 3"),S.count(),Player->Play->Study.clueCount(),
-                int(Player->Play->Study.keepsake)+RainWalk::Instrument::Pop(int(Player->Play->Study.scraps)),Player->Play->Study.stage),34*sc,63*sc,1.10,cream);
+        label(TEXT("Shift   快走      右键   聚焦      B   乘坐缆车      C   环绕外景      V   隐藏界面      Esc   暂停      ⌘ Q   退出"),34*sc,H-79*sc,1.01,brass);
+        if(Player->Play->Chapter.Enabled){
+            const auto& task=Player->Play->Study;
+            const FString goalLine=FTheoryDesk::QuestionAt(S,task);
+            label(goalLine,177*sc,105*sc,1.12f,brass);
         }
+        label(FString::Printf(TEXT("物证    %d / %d       随记    %d       已复原    %d / 3"),S.count(),Player->Play->Study.clueCount(),
+            int(Player->Play->Study.keepsake)+RainWalk::Instrument::Pop(int(Player->Play->Study.scraps)),Player->Play->Study.stage),177*sc,63*sc,1.10,cream);
     }
     if(S.focus>.54f||greeting.active()||S.held>=0)return;
     int item=S.interaction();
     // Keep the invitation beside the thing that can be touched. If it is
     // behind the player only an explicit request for directions can point to it.
-    FVector2D prev(-W,-H);
-    auto prompt=[&](const FVector& anchor,const TCHAR* key,const TCHAR* action,bool talk){
-        FVector2D p;
-        if(!PlayerOwner->ProjectWorldLocationToScreen(anchor,p)||
-           p.X<6*sc||p.X>W-6*sc||p.Y<9*sc||p.Y>H-9*sc)return false;
-        float tw=0,th=0;
-        GetTextSize(action,tw,th,font,1.143f*sc);
-        float width=tw+67*sc;
-        bool left=p.X>W-width-83*sc;
-        float x=float(p.X)+(left?-width-41*sc:41*sc);
-        float y=FMath::Clamp(float(p.Y)+(talk?-34.f:36.f)*sc,64.f*sc,H-(Player->Play->bHelp?136:81)*sc);
-        if(FMath::Abs(prev.X-x)<width+21*sc&&FMath::Abs(prev.Y-y)<53*sc)
-            y=FMath::Clamp(float(prev.Y)+(prev.Y>cy? -60.f:60.f)*sc,63.f*sc,H-85*sc);
-        const float elbow=left?x+width:x;
-        DrawLine(p.X,p.Y,elbow,y,FLinearColor(.83,.557,.302,.84),1.14f*sc);
-        DrawRect(brass,p.X-2.25*sc,p.Y-2.25*sc,4.5f*sc,4.5f*sc);
-        DrawRect(FLinearColor(.004,.009,.015,.791),x,y-18.5f*sc,width,37*sc);
-        DrawRect(brass,x+6*sc,y-13*sc,26*sc,26*sc);
-        label(key,x+19*sc,y-11*sc,1.18f,FLinearColor(.014,.013,.012,1),true);
-        label(action,x+43*sc,y-.5f*th,1.143f,cream);
-        prev=FVector2D(x,y);
-        return true;
-    };
+    FVector2D reserved(-W,-H);
     if(Player->CanSpeak()&&Player->Guest)
-        prompt(Player->Guest->LookAt()-FVector(0,0,31),TEXT("T"),TEXT("与恋人交谈"),true);
+        PromptAt(Player->Guest->LookAt()-FVector(0,0,23),107,TEXT("与恋人交谈"),true,&reserved);
     int extra=RainWalk::Observations::find(S);
     if(extra>=0){
         auto v=RainWalk::Observations::location(extra);
-        if(!prompt(Site(v.x,v.h,v.z),TEXT("E"),UTF8_TO_TCHAR(RainWalk::Observations::title(extra)),false))
-            label(TEXT("E   俯身观察"),cx,H-65*sc,1.13,cream,true);
+        if(!PromptAt(Site(v.x,v.h,v.z),20+extra,UTF8_TO_TCHAR(RainWalk::Observations::title(extra)),false,&reserved)){
+            Keycap(TEXT("E"),cx-62*sc,H-69*sc,16*sc,cream);
+            Etch(TEXT("俯身观察"),cx-36*sc,H-69*sc,1.15f*sc,cream);
+        }
     }else if(item>=0&&item<=10){
         FVector anchor=item==0?Site(.244,2,4.263):
                        item<5?Site(RainWalk::rooms[item-1]+.444,1.294,-4.222):Evidence[item-5];
         if(item==5&&FMath::Sin(S.yaw)<0)anchor.Y*=-1;
-        if(!prompt(anchor,TEXT("E"),Actions[item],false)&&item==5){
-            anchor.Y*=-1;
-            prompt(anchor,TEXT("E"),Actions[item],false);
+        if(!PromptAt(anchor,item,Actions[item],false,&reserved)&&item==5){
+            anchor.Y*=-1;PromptAt(anchor,item,Actions[item],false,&reserved);
         }
     } else if(!Player->Play->bHelp&&!Player->Play->bVisit&&S.time>9&&
               (Player->Play->Invite>0||S.guideTime>0||Player->Play->Study.solved)&&S.count()>=2)
         label(Player->Play->Study.solved?TEXT("东岛调查完成      ·      P    回看当夜      M    复原台"):TEXT("已有手记可供比对      ·      M    复原台"),cx,H-61*sc,1.08,brass,true);
 }
-
-

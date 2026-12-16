@@ -7,10 +7,12 @@
 // second world or reloads the map. The original free camera remains available.
 struct FEastChapter {
     enum EMode { World,Title,Pause,Opening,Closing,Credits };
-    enum EConfirm { None,Replace,Quit };
+    enum EConfirm { None,Replace,Quit,Transfer };
     EMode Mode=World;
     EConfirm Confirm=None;
     RainWalk::Observations Look;
+    bool bVoyageTest=false,Chapters=false,HasPassage=false;
+    int Chosen=-1;
     bool Enabled=false,HasSave=false,Completed=false,PrologueSeen=false;
     bool HasEntered=false,Jump=false,FilmPaused=false;
     bool bRun=false,Adjusted=false;
@@ -26,10 +28,14 @@ struct FEastChapter {
     bool film()const{return Mode==Opening||Mode==Closing;}
     bool menu()const{return Mode==Title||Mode==Pause||Mode==Credits;}
     bool active()const{return Mode==World&&Enabled;}
-    int options()const{return Confirm!=None?2:Mode==Title?(HasSave?4:3):4;}
+    int options()const{
+        if(Confirm!=None)return Confirm==Transfer?3:2;
+        if(Chapters)return HasSave?7:6;
+        return Mode==Title&&!(HasSave||HasPassage)?4:5;
+    }
     int filmIndex()const{return Mode==Opening?35:Mode==Closing?36:-1;}
     void go(EMode Next){
-        Mode=Next;Guard=.157f;Selection=0;Confirm=None;Clock=0;Shot=-1;
+        Mode=Next;Guard=.157f;Selection=0;Confirm=None;Chapters=false;Clock=0;Shot=-1;
         FilmPaused=false;Black=film()?.83f:0.f;
     }
 };

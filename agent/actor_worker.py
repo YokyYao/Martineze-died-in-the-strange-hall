@@ -31,7 +31,7 @@ def dispatch(engine, path, data):
     return engine.run(dict(id=1,chapter=1,scene='archive',question=str(data['question'])[:188],
         found=['1.3'] if observed&8 else [],observed=observed,history=data.get('history',[])[-deposition.HISTORY_LIMIT:],
         gesture=int(data.get('gesture',0))&3,heard=data.get('heard',[])[-128:],
-        exhibit=int(data.get('exhibit',0))))
+        exhibit=int(data.get('exhibit',0)),subject=int(data.get('subject',0))))
 
 def embedded_phonemes():
     """One serial, British English phonemizer, loaded from the signed bundle.

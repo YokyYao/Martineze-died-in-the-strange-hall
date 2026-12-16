@@ -65,11 +65,11 @@ NOTES = {
         ('医生写的是从高处坠落。可我跟管家走过一圈，这座馆只有一层。','The doctor wrote that it was a fall from a height. But I walked around the hall with the butler. There is only one floor.'),
         ('这件事我想不通。我亲眼见过的是房间，没亲眼看见他坠落。','I cannot make sense of it. I saw the room. I never saw him fall.')),
     'voyage': (16,'remember','航行记录 · 手记 5',
-        ('我们在中心岛换的船。去东岛的票，我还留着。','We changed boats at Central Island. I still have my ticket for East Island.'),
-        ('我记得你和节制也在船舱里。那时我还只能凭面具认人。','You and Temperance were in the cabin. Back then I could only tell people apart by their masks.')),
+        ('换船得回中心岛。船长当时把我们分成了三组。','You have to change boats at Central Island. The captain split us into three groups.'),
+        ('去东岛的是你、我和节制。那时候，我只能凭面具认人。','You, me and Temperance were on the eastbound boat. I could only tell you apart by your masks.')),
     'passengers': (16,'worry','航行记录 · 手记 5',
-        ('船舱里有你，还有节制。我在甲板上被太阳晃得睁不开眼，才下去的。','You were there, and so was Temperance. I went below because of the glare on deck.'),
-        ('我记得他们坐的那趟船。至于谁后来又换了船，我没亲眼看见。','I remember the crossing. If anyone changed boats later, I did not see it.')),
+        ('你在舱里看过我的画。节制嘛，我记得他靠在船头的栏杆上。','You saw my sketch in the cabin. I remember Temperance leaning on the rail up at the bow.'),
+        ('我只知道出发时怎么分的船。后来有谁换过船，我没亲眼见到。',"I know who was assigned to each boat. I didn't see anyone change boats later.")),
     'sealed_card': (32,'afraid','试玩改编 · 第二书房 · 衣袋门卡',
         ('是节制的门卡。你看袋口那排线……他怎么把卡拿出来？','That is Temperance’s card. See those stitches across his pocket? How could he get it out?'),
         ('我看见管家把卡交给他。可这口袋是谁缝的，我没看见。','I saw the butler hand him the card. I never saw who sewed that pocket shut.')),
@@ -128,6 +128,15 @@ NOTES = {
 REQUIRED={k:t[0] for k,t in NOTES.items()}
 REQUIRED.update(report=8, time=8, floor=4)
 OFFER=('handles','dial','panel','height','voyage','sealed_card','corridor','night_window')
+INQUIRIES=(
+    ('locked',0,r'试过锁|门锁着|为什么打不开|locked'),
+    ('dial',1,r'为什么只有|为何只有|为什么偏偏|为什么是第四|why the fourth'),
+    ('panel',1,r'隔着玻璃|看清边|从窗外能看|看清楚了吗|see the edge|see clearly through the window'),
+    ('estimate',0,r'^是几点$|什么时段|几点到几点|推定时间|time of death|^what time was that$'),
+    ('passengers',0,r'船(?:上|舱里)还有谁|同船的|谁同行|who else'),
+    ('sealed_card',1,r'谁缝|谁做的|谁动过|谁的手笔|who stitched'),
+    ('corridor',1,r'量到|怎么量|终点|起点|measure from'),
+    ('night_window',1,r'两次分别|两次都看到|有什么不同|什么区别|each time'))
 OBSERVED=(1<<len(OFFER))-1
 HISTORY_LIMIT=24
 def observed(value):
@@ -144,6 +153,19 @@ def normal(s):
 def gate(k,observed):
     required=REQUIRED.get(k,0)
     return k if observed&required==required else 'unknown'
+def about_page(number,q,observed):
+    """The subject is a pointer to one seen page, never a second exhibit.
+    Only terse follow-ups bind to it. Specific questions can change the topic.
+    """
+    if not 1<=number<=len(INQUIRIES) or not observed&(1<<(number-1)):return None
+    q=normal(q).rstrip('。！？?!.…')
+    topic,index,related=INQUIRIES[number-1]
+    if gate(topic,observed)!=topic:return None
+    if q in ('这个呢','那这个呢','这说明什么','你怎么看','这件事呢','什么意思','还有呢','那你呢','为什么','然后呢',
+             '还有什么细节','这页呢','你确定吗','当时呢','how so','what else','why','what about this','what does that mean'):
+        return topic,index
+    if len(q)<=28 and re.search(related,q):return topic,index
+    return None
 def route(q,seen=0):
     """Prioritise a concrete event over vague time, gesture or relationship words."""
     q=normal(q)

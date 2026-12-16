@@ -142,7 +142,8 @@ void draw(int i){
         label(@"21.45",-389,383,50,@"Baskerville-Italic",red);
         label(@"23.00",410,383,50,@"Baskerville-Italic",red,2);
     }else{
-        // Hand-plotted waterline and route marks. Only the visited island is named.
+        // The three intended crossings all start at Central Island. Dashed
+        // lines indicate the assignments, never a route confirmed by a ticket.
         for(int i=0;i<38;i++){
             float y=-361+i*20;
             for(int j=0;j<11;j++){
@@ -158,9 +159,24 @@ void draw(int i){
                 CGPoint p=end(j*tau/96),q=end((j+1)*tau/96);pen(blue,2.29,.741);segment(p.x,p.y,q.x,q.y);
             }
         }
-        for(int j=0;j<19;j++){float d=j/19.f;float x=151+d*104;float y=-40-d*122;pen(red,3);segment(x,y,x+4,y-6);}
-        label(@"East",357,-365,58,@"Baskerville-Italic",red,1,-.11);
-        label(@"Central",-184,118,50,@"Baskerville-Italic",blue,1,-.06);
+        auto crossing=[](float x,float y,float u,float v,unsigned ink){
+            int steps=ceil(hypot(u-x,v-y)/19.);
+            for(int j=0;j<steps;j++){
+                float a=float(j)/steps,b=(j+.66f)/steps;
+                pen(ink,3.5,.91);
+                segment(x+a*(u-x),y+a*(v-y),x+b*(u-x),y+b*(v-y));
+            }
+            for(float t:{0.f,1.f}){
+                pen(ink,4.1,.97);ellipse(x+t*(u-x),y+t*(v-y),7);
+            }
+        };
+        crossing(-97,-58,-210,-133,blue);
+        crossing(19,84,59,171,blue);
+        crossing(106,-47,226,-179,red);
+        label(@"West",-307,-310,63,@"Caveat-Regular",blue,1,-.076);
+        label(@"South",71,420,68,@"Caveat-Regular",blue,1,-.059);
+        label(@"East",342,-365,71,@"Caveat-Regular",red,1,-.088);
+        label(@"Central",-191,130,64,@"Caveat-Regular",blue,1,-.053);
     }
     CGContextRestoreGState(c);
 }
@@ -172,16 +188,16 @@ int main(){@autoreleasepool{
         if(!CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url,kCTFontManagerScopeProcess,nullptr))return 4;
     }
     if(![NSFont fontWithName:@"Caveat-Regular" size:86]||![NSFont fontWithName:@"OoohBaby-Regular" size:108])return 5;
-    NSArray* titles=@[@"East Island",@"The front doors",@"The fourth dial",@"Room B",@"On the sill",@"The crossings"];
-    NSArray* english=@[@"EAST ISLAND",@"ENTRANCE",@"DIAL IV",@"THE FLOOR",@"THE REPORT",@"PASSAGE LOG"];
-    NSArray* questions=@[@"Find Temperance.",@"Who reached out first?",@"Why just this one?",@"What could I see from outside?",@"Where did he fall from?",@"Who else was on that boat?"];
+    NSArray* titles=@[@"East Island",@"The front doors",@"The fourth dial",@"Room B",@"On the sill",@"Who goes where"];
+    NSArray* english=@[@"EAST ISLAND",@"ENTRANCE",@"DIAL IV",@"THE FLOOR",@"THE REPORT",@"FROM CENTRAL ISLAND"];
+    NSArray* questions=@[@"Find Temperance.",@"Who reached out first?",@"Why just this one?",@"What could I see from outside?",@"Where did he fall from?",@"One hour each way."];
     NSArray* lines=@[
         @[@"Ever since we came ashore",@"I’ve had the strangest feeling",@"I’ve met her before.",@"",@"She calls me Tower.",@"I call her the Lovers.",@"",@"First, where did Temperance",@"go last night?"],
         @[@"Four metres high. The handles",@"are exactly halfway up.",@"",@"I pressed down last night.",@"She put her hand on the",@"handle too.",@"",@"We tried both sides.",@"Neither would budge."],
         @[@"Eight dials, side by side.",@"Only the fourth still turns.",@"",@"The butler said the fourth",@"house is the only one left",@"on East Island.",@"",@"At 6.20 he brought us",@"back here."],
         @[@"Black absorbent panels.",@"Wipe marks on all four edges.",@"",@"A lamp set into the middle",@"of the bookcase. The floor",@"as black as the ceiling.",@"",@"I looked in last night.",@"I could swear it was empty."],
         @[@"We were back at the Octagon",@"by the time the doctor",@"examined the body.",@"",@"He wrote “a fall from height”.",@"Between 9.45 and 11 p.m.",@"",@"But this place only has",@"one floor."],
-        @[@"I checked the tickets again.",@"We change at Central Island.",@"",@"The World and the Wheel of",@"Fortune took the south boat.",@"The Hanged Man went west.",@"",@"Three of us kept our tickets.",@"The Lovers, the Fool and me."]
+        @[@"We change at Central Island.",@"They assigned us to three",@"boats before we sailed.",@"",@"South — The World,",@"Wheel of Fortune,",@"The Devil, Judgement.",@"West — The Hanged Man, The Fool.",@"East — The Tower, The Lovers,",@"Temperance."]
     ];
     int W=3072,H=2048;
     auto cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -216,12 +232,14 @@ int main(){@autoreleasepool{
         pen(red,3.1,.69);
         CGContextBeginPath(c);CGContextMoveToPoint(c,1707.,546.);
         CGContextAddCurveToPoint(c,1884.,539.,2164.,519.,2384.,529.);CGContextStrokePath(c);
-        float y=682;
+        float y=idx==5?650:682;
         for(NSString *entry in lines[idx]){
             if([entry length]==0){y+=64.f;continue;}
             pen(blue,1.48,.124);segment(1706,y+29,2918,y+26);
-            label(entry,1715+range(-6,7),y,96+range(-1.2,1.2),@"Caveat-Regular",blue,0,range(-.018,.004));
-            y+=139;
+            // Indent the long names under their route, not the next heading.
+            const bool continuation=idx==5&&([entry hasPrefix:@"Wheel"]||[entry hasPrefix:@"The Devil"]||[entry hasPrefix:@"Temperance"]);
+            label(entry,(continuation?2005:1715)+range(-6,7),y,96+range(-1.2,1.2),@"Caveat-Regular",blue,0,range(-.018,.004));
+            y+=idx==5?121:139;
         }
         if(y>1835)return 6;
         CGImageRef cg=CGBitmapContextCreateImage(c);

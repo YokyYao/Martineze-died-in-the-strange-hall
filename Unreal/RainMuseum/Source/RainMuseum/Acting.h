@@ -52,6 +52,12 @@ struct Acting {
         float intake=0,seal=0;
         if(speaking){
             switch(topic){
+                case 56: // Amused by the remark about the boat, trying to hide a smile
+                    alert=.426f*beat(.263f,.284f);
+                    doubt+=.211f*beat(.736f,.441f);
+                    hope=.754f*beat(.959f,.719f)+.551f*beat(3.146f,.713f);
+                    chin+=.218f*beat(1.124f,.412f);
+                    break;
                 case -3: // Listening to a question
                     alert=.526f*beat(.653f,.386f);
                     hope=.22f*beat(1.416f,.518f);

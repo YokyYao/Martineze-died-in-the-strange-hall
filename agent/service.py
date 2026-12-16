@@ -67,7 +67,8 @@ class Game(BaseHTTPRequestHandler):
                     data={'id':1,'chapter':1,'scene':'archive','question':str(data['question'])[:188],
                           'found':['1.3'] if observed&8 else [],'observed':observed,
                           'history':data.get('history',[])[-deposition.HISTORY_LIMIT:],'gesture':int(data.get('gesture',0))&3,
-                          'heard':data.get('heard',[])[-128:],'exhibit':int(data.get('exhibit',0))}
+                          'heard':data.get('heard',[])[-128:],'exhibit':int(data.get('exhibit',0)),
+                          'subject':int(data.get('subject',0))}
             if self.path=='/voice':
                 wav=(booth.utterance(engine,'1',str(data['en']),int(data.get('pose',-1))) if ARCHIVE
                      else speak(str(int(data['id'])),str(data['en'])))

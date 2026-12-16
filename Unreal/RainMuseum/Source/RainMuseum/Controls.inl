@@ -88,7 +88,7 @@ void ARainHUD::DrawSettings(ARainPlayer* User,float W,float H){
     text(TEXT("调查选项"),x,H*.151,2.42,paper);
     DrawRect(gold,x,H*.245,62*sc,1.5f*sc);
     text(TEXT("仅在本次游戏中生效"),x+84*sc,H*.233,.982f,dim);
-    const TCHAR* items[]={TEXT("渲染比例"),TEXT("亮度"),TEXT("人声"),TEXT("环境声"),TEXT("复盘配乐"),TEXT("本地 AI 对话")};
+    const TCHAR* items[]={TEXT("渲染比例"),TEXT("亮度"),TEXT("人声"),TEXT("环境声"),TEXT("配乐"),TEXT("本地 AI 对话")};
     for(int i=0;i<P.Count;++i){
         float y=L.y+i*L.row;
         bool here=i==P.focus;

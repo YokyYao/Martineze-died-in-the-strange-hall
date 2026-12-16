@@ -1,26 +1,53 @@
 namespace Archive::Menu {
-enum class Action { Continue, Fresh, Resume, Review, Return, Settings, Quit, Cancel, Accept };
+enum class Action { Choose,Boat,East,First,Night,Morning,Restart,Back,Continue,Fresh,Resume,Review,Return,Settings,Quit,Cancel,Accept,ContinueStage };
 static Action item(const FEastChapter& C,int n){
+    if(C.Confirm==FEastChapter::Transfer)return n==0?Action::ContinueStage:n==1?Action::Accept:Action::Cancel;
     if(C.Confirm!=FEastChapter::None)return n==0?Action::Cancel:Action::Accept;
-    static constexpr Action title[]={Action::Continue,Action::Fresh,Action::Settings,Action::Quit};
-    static constexpr Action pause[]={Action::Resume,Action::Settings,Action::Return,Action::Quit};
-    static constexpr Action end[]={Action::Review,Action::Resume,Action::Return,Action::Quit};
-    return C.Mode==FEastChapter::Title?title[n+!C.HasSave]:C.Mode==FEastChapter::Credits?end[n]:pause[n];
+    static constexpr Action chapters[]={Action::Boat,Action::East,Action::First,Action::Night,Action::Morning,Action::Restart,Action::Back};
+    static_assert(UE_ARRAY_COUNT(chapters)<=UE_ARRAY_COUNT(Numbers));
+    if(C.Chapters)return chapters[n+int(!C.HasSave&&n==5)];
+    static constexpr Action title[]={Action::Continue,Action::Fresh,Action::Choose,Action::Settings,Action::Quit};
+    static constexpr Action pause[]={Action::Resume,Action::Choose,Action::Settings,Action::Return,Action::Quit};
+    static constexpr Action end[]={Action::Review,Action::Resume,Action::Choose,Action::Return,Action::Quit};
+    return C.Mode==FEastChapter::Title?title[n+!(C.HasSave||C.HasPassage)]:C.Mode==FEastChapter::Credits?end[n]:pause[n];
 }
-static const TCHAR* name(const FEastChapter& C,int i){
+static const TCHAR* name(const FEastChapter& C,const Voyage::Passage& V,int i){
     switch(item(C,i)){
-    case Action::Continue:return TEXT("继续调查");
-    case Action::Fresh:return TEXT("从头开始");
+    case Action::Continue:return TEXT("继续游戏");
+    case Action::Choose:return TEXT("章节选择");
+    case Action::Boat:return V.Deck.Saved?TEXT("序章     无名之客   ·   继续航行"):TEXT("序章     无名之客");
+    case Action::East:return V.East.Saved?TEXT("第一章   第二扇窗   ·   接续东岛书签"):TEXT("第一章   第二扇窗");
+    case Action::First:return TEXT("从初访巨人馆开始");
+    case Action::Night:return TEXT("从夜查四扇窗开始");
+    case Action::Morning:return C.HasSave?TEXT("接续清晨调查"):TEXT("直接进入清晨调查");
+    case Action::Restart:return TEXT("重新开始清晨调查");
+    case Action::ContinueStage:return C.Chosen==8?TEXT("继续已有清晨调查"):TEXT("接续已有东岛书签");
+    case Action::Back:return TEXT("返回");
+
+    case Action::Fresh:return TEXT("从序章开始");
     case Action::Resume:return C.Mode==FEastChapter::Credits?TEXT("留在馆内"):TEXT("返回现场");
     case Action::Review:return TEXT("回看当夜");
     case Action::Settings:return TEXT("声音与画面    /    本地 AI");
     case Action::Quit:return TEXT("退出游戏");
     case Action::Return:return TEXT("回到主菜单");
-    case Action::Accept:return C.Confirm==FEastChapter::Quit?TEXT("确认退出"):TEXT("开启新调查");
+    case Action::Accept:
+        if(C.Confirm==FEastChapter::Quit)return TEXT("确认退出");
+        if(C.Chosen==8)return TEXT("备份旧档并重新调查");
+        if(C.Chosen==2)return TEXT("从初访巨人馆开始");
+        if(C.Chosen==4)return TEXT("从夜查四扇窗开始");
+        return TEXT("重新启航");
+    case Action::Cancel:
+        if(C.Confirm==FEastChapter::Transfer)return C.Chosen==8?TEXT("回到窗外"):TEXT("留在船上");
+        return TEXT("取消");
     default:return TEXT("取消");
     }
 }
 static FKey key(int n){return Numbers[n];}
+static FKey pad(int n){
+    static const FKey keys[]={EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,EKeys::NumPadFour,
+        EKeys::NumPadFive,EKeys::NumPadSix,EKeys::NumPadSeven,EKeys::NumPadEight};
+    return keys[n];
+}
 }
 void ARainPlayer::OpenTitle(){
     auto& D=*Play;auto& C=D.Chapter;auto PC=Cast<APlayerController>(Controller);
@@ -28,7 +55,7 @@ void ARainPlayer::OpenTitle(){
     if(Interview&&Interview->InConversation())Interview->Leave();
     D.Desk->Exit(PC);D.Study.close(D.Room);
     D.Prefs.open=false;D.bClean=D.bHelp=false;C.Cue=-1;
-    StopEntry();
+    SpeakPassage(-1,0);D.Route.next(Voyage::Stage::Inquiry);C.HasPassage=D.Route.started();
     C.go(FEastChapter::Title);C.HasSave=ChapterLoad(false);
     SetFlight(true);D.Flight=12.49f;D.Bridge=FGazeChange{};
     if(Interface)Interface->Mode(PC,true,nullptr,true);
@@ -40,17 +67,18 @@ void ARainPlayer::StartCase(bool Continue){
     D.Desk->Exit(PC);
     if(Interview)Interview->ResetProgress();
     StopEntry();SetFlight(false);
-    D.Room=RainWalk::Walk{};D.Room.occupied=true;
+    auto& V=D.Route;V.next(Voyage::Stage::Inquiry);
+    D.Room=RainWalk::Walk{};D.Room.occupied=true;D.Room.catwalk=true;
     D.Study=RainWalk::Instrument{};D.Study.beginTriptych();
     D.Arrival=RainWalk::Arrival{};D.Recall=D.Invite=0;
     D.Desk=MakeShared<FTheoryDesk>();D.Desk->LocalActor=LocalActor;
     D.Bridge=FGazeChange{};
-    const bool qa=C.bRun,existed=C.HasSave;
+    const bool qa=C.bRun,existed=C.HasSave,routeTest=C.bVoyageTest;
     const int checks=C.Tests,eventFrame=C.Visits;
     const bool overridePrefs=C.Adjusted;
     auto preferences=D.Prefs;
     C=FEastChapter{};C.Enabled=true;C.HasSave=existed;
-    C.bRun=qa;C.Tests=checks;C.Visits=eventFrame;
+    C.bRun=qa;C.Tests=checks;C.Visits=eventFrame;C.bVoyageTest=routeTest;C.HasPassage=V.started();
     for(int i=0;i<3;i++){
         auto path=FPaths::ProjectContentDir()/TEXT("Archive/Recall")/FString::Printf(TEXT("mouth%d.keys"),i+35);
         FFileHelper::LoadFileToArray(C.Lips[i],*path);
@@ -65,6 +93,9 @@ void ARainPlayer::StartCase(bool Continue){
         if(FParse::Param(FCommandLine::Get(),TEXT("RainLocalAI")))D.Prefs.actor=true;
         ApplyOptions();C.go(FEastChapter::World);C.Black=.66f;
         C.Prompt=6.4f;
+    }else if(V.Forced){
+        C.PrologueSeen=true;C.go(FEastChapter::World);C.Black=.91f;
+        D.Room.z=6.07f;D.Room.pitch=.051f;C.Prompt=12.f;
     }else{
         C.go(FEastChapter::Opening);
         SetFlight(true);D.Flight=.31f;
@@ -105,6 +136,7 @@ bool ARainPlayer::ChapterTick(float dt){
     C.Badge=FMath::Max(0.f,C.Badge-dt);C.Autosaved=FMath::Max(0.f,C.Autosaved-dt);
     C.Black=FMath::Max(0.f,C.Black-dt*1.51f);
     if(C.Jump){StartClosing();return true;}
+    if(C.active()&&D.Route.active()){TickPassage(dt);return true;}
     if(C.active()){
         C.Clock+=dt;C.SinceWrite+=dt;
         if(C.NextLeaf>=0&&S.target<0){
@@ -193,37 +225,74 @@ bool ARainPlayer::ChapterTick(float dt){
     if(Press(EKeys::Up)||Press(EKeys::W))C.Selection=(C.Selection+C.options()-1)%C.options();
     if(Press(EKeys::Down)||Press(EKeys::S))C.Selection=(C.Selection+1)%C.options();
     bool back=Press(EKeys::Escape)||Press(EKeys::RightMouseButton);
-    if(back&&C.Confirm!=FEastChapter::None){C.Confirm=FEastChapter::None;C.Selection=0;C.Guard=.12f;return true;}
+    auto cancel=[&](){
+        if(C.Confirm==FEastChapter::Transfer){
+            C.go(FEastChapter::World);S.stop();
+            if(Interface)Interface->Mode(PC,false);
+        }else{
+            C.Confirm=FEastChapter::None;C.Selection=0;C.Guard=.12f;
+        }
+        C.Chosen=-1;
+    };
+    if(back&&C.Confirm!=FEastChapter::None){cancel();return true;}
+    if(back&&C.Chapters){C.Chapters=false;C.Selection=0;C.Guard=.13f;return true;}
     int activated=-1;
     if(Press(EKeys::Enter)||Press(EKeys::SpaceBar)||Press(EKeys::E))activated=C.Selection;
-    for(int i=0;i<C.options();i++)if(Press(Menu::key(i)))activated=i;
+    for(int i=0;i<C.options();i++)if(Press(Menu::key(i))||Press(Menu::pad(i)))activated=i;
     if(back&&C.Mode==FEastChapter::Pause)activated=0;
     if(back&&C.Mode==FEastChapter::Credits)activated=1;
-    if(activated<0)return true;
+    if(activated<0||activated>=C.options())return true;
     const auto action=Menu::item(C,activated);C.Guard=.14f;
     Sound(TEXT("paper"),.086f,1.136f);
     using Op=Menu::Action;
+    auto& V=D.Route;
     switch(action){
+    case Op::Choose:C.Chapters=true;C.Selection=0;break;
+    case Op::Back:C.Chapters=false;C.Selection=0;break;
+    case Op::Boat:ChangePassage(0,V.Deck.Saved);break;
+    case Op::East:ChangePassage(2,V.East.Saved);break;
+    case Op::First:case Op::Night:
+        C.Chosen=action==Op::First?2:4;
+        if(V.East.Saved){C.Confirm=FEastChapter::Replace;C.Selection=0;}
+        else ChangePassage(C.Chosen);
+        break;
+    case Op::Morning:ChangePassage(8,C.HasSave);break;
+    case Op::Restart:
+        C.Chosen=8;C.Confirm=FEastChapter::Replace;C.Selection=0;break;
+    case Op::ContinueStage:ChangePassage(C.Chosen,true);break;
     case Op::Resume:
     case Op::Review:
         if(Interface)Interface->Mode(PC,false);
+        if(V.active()){
+            C.go(FEastChapter::World);
+            if(ReadingVoice)ReadingVoice->SetPaused(V.Holding);
+            if(V.ship()&&V.Exam>=0&&V.Exam<3&&Interface)Interface->Mode(PC,true,nullptr,true);
+            break;
+        }
         if(D.bAerial)SetFlight(false);
         C.go(FEastChapter::World);D.Bridge=FGazeChange{};D.Room.stop();
         if(action==Op::Review)SetFlight(true,true);
         break;
-    case Op::Continue:StartCase(true);break;
+    case Op::Continue:
+        if(V.MostRecent==Voyage::AtSea&&V.Deck.Saved)ChangePassage(1,true);
+        else if(V.MostRecent==Voyage::OnIsland&&V.East.Saved)ChangePassage(2,true);
+        else if(C.HasSave)ChangePassage(8,true);
+        else if(V.East.Saved)ChangePassage(2,true);
+        else ChangePassage(0,V.Deck.Saved);
+        break;
     case Op::Fresh:
-        if(C.HasSave){C.Confirm=FEastChapter::Replace;C.Selection=0;}
-        else StartCase(false);
+        C.Chosen=0;
+        if(V.Deck.Saved){C.Confirm=FEastChapter::Replace;C.Selection=0;}
+        else ChangePassage(0);
         break;
     case Op::Settings:SettingsKeys(PC);break;
     case Op::Quit:C.Confirm=FEastChapter::Quit;C.Selection=0;break;
     case Op::Return:OpenTitle();break;
-    case Op::Cancel:C.Confirm=FEastChapter::None;C.Selection=0;break;
+    case Op::Cancel:cancel();break;
     case Op::Accept:
         if(C.Confirm==FEastChapter::Quit){
             ChapterSave(true);FPlatformMisc::RequestExit(false);
-        }else StartCase(false);
+        }else ChangePassage(C.Chosen);
         break;
     }
     return true;

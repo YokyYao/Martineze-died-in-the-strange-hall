@@ -4,10 +4,12 @@ namespace EastInterview {
 #include "RecallBank.inl"
 static const TCHAR* Leaves[]={TEXT("大门把手"),TEXT("门厅表盘"),TEXT("地板痕迹"),TEXT("验尸初报"),TEXT("航行记录"),
     TEXT("衣袋门卡"),TEXT("长廊铭牌"),TEXT("夜窗证词")};
-static const TCHAR* Offered[]={TEXT("handles"),TEXT("dial"),TEXT("panel"),TEXT("height"),TEXT("voyage"),
-    TEXT("sealed_card"),TEXT("corridor"),TEXT("night_window")};
-static_assert(UE_ARRAY_COUNT(Leaves)==URainInterview::ExhibitCount&&UE_ARRAY_COUNT(Offered)==UE_ARRAY_COUNT(Leaves));
+static_assert(UE_ARRAY_COUNT(Leaves)==URainInterview::ExhibitCount&&RainWalk::Conversation::Count==UE_ARRAY_COUNT(Leaves));
 static constexpr int HistoryLimit=24,MemoryLimit=128;
+static const FRecall* Recording(const FString& Id,int seen){
+    for(const auto& beat:Replies)if(Id==beat.Id&&(seen&beat.Required)==beat.Required)return &beat;
+    return nullptr;
+}
 static int LinkFor(int bit){
     for(int i=0;i<URainInterview::ExhibitCount;i++)if(bit==(1<<i))return i+1;
     return 0;
@@ -31,7 +33,8 @@ static int PerformanceOf(const FString& Id){
     if(Id.StartsWith(TEXT("locked"))||Id.StartsWith(TEXT("handles"))||Id.StartsWith(TEXT("morning_door")))return 7;
     if(Id.StartsWith(TEXT("watch"))||Id.StartsWith(TEXT("knock"))||Id.StartsWith(TEXT("guard_")))return 21;
     if(Id.StartsWith(TEXT("boy")))return 25;
-    if(Id.StartsWith(TEXT("drawing"))||Id.StartsWith(TEXT("dial")))return 23;
+    if(Id.StartsWith(TEXT("familiar")))return 51;
+    if(Id.StartsWith(TEXT("past"))||Id.StartsWith(TEXT("drawing"))||Id.StartsWith(TEXT("dial")))return 23;
     if(Id.StartsWith(TEXT("height"))||Id.StartsWith(TEXT("estimate")))return 11;
     if(Id.StartsWith(TEXT("passengers"))||Id.StartsWith(TEXT("voyage")))return 37;
     return 13;
@@ -41,6 +44,7 @@ void URainInterview::ResetProgress(){
     if(Listening())Leave();
     ++Turn;Answered=0;SceneSeen=0;Link=Exhibit=LogOffset=RecordChoice=0;PendingMenu=-1;
     LastSpoken=-1;History.Reset();Heard.Reset();NextMemory.Reset();
+    Subject=SubjectChoice=0;LastSubjectReply.Reset();PendingReplies.Reset();HeardFirst.Reset();bRehearsal=false;
     for(auto& note:Testimony)note.Reset();
     Question.Reset();Chinese.Reset();English.Reset();CommitText.Reset();
 }
@@ -82,13 +86,83 @@ void URainInterview::SaveProgress(FArchive& Ar){
 void URainInterview::ShowRecords(bool Past){
     if(State!=EBeat::Choose||(Past?History.IsEmpty():SceneSeen==0))return;
     bHistory=Past;bExhibits=!Past;Hover=-1;Guard=.105f;LogOffset=0;Buttons.Reset();
-    RecordChoice=0;
+    RecordChoice=Subject?Subject-1:0;
     while(RecordChoice<ExhibitCount&&!(SceneSeen&(1<<RecordChoice)))++RecordChoice;
 }
+void URainInterview::ReturnToTopics(){
+    Subject=SubjectChoice=0;LastSubjectReply.Reset();
+    bHistory=bExhibits=false;Buttons.Reset();Hover=-1;Guard=.12f;
+}
+void URainInterview::CueExchange(const FString& Ask,const FString& First,const FString& Second,int Menu,bool Replay){
+    if(State!=EBeat::Choose||!Recording(First,SceneSeen)||(!Second.IsEmpty()&&!Recording(Second,SceneSeen)))return;
+    EndTake();
+    PendingMenu=Menu;bRehearsal=Replay;bUnavailable=false;
+    PendingReplies.Add(First);
+    if(!Second.IsEmpty())PendingReplies.Add(Second);
+    State=EBeat::Thinking;Question=Ask;Length=OwnLength=0;
+    // Recorded exchanges never wait for local inference. Their two halves
+    // have distinct subtitles, voice envelopes and facial performances.
+    if(!Ask.IsEmpty())for(const auto& cue:Questions)if(Ask==cue.Zh){
+        if(!Cached(cue.Zh,cue.En,cue.File,true)){
+            Written(cue.Zh,cue.En);State=EBeat::OwnLine;OwnLength=Length;
+        }
+        return;
+    }
+    NextCue();
+}
+bool URainInterview::NextCue(){
+    if(PendingReplies.IsEmpty())return false;
+    auto cue=Recording(PendingReplies[0],SceneSeen);
+    PendingReplies.RemoveAt(0);
+    if(!cue){PendingReplies.Reset();return false;}
+    HeardFirst=NextMemory;
+    ResolveRecall(cue->Id,cue->Zh,cue->En);
+    LivePose=PerformanceOf(cue->Id);
+    if(!Cached(cue->Zh,cue->En,cue->File))Written(cue->Zh,cue->En);
+    return true;
+}
+bool URainInterview::PlayHistory(int Index,bool Play){
+    if(!History.IsValidIndex(Index))return false;
+    const auto& row=History[Index];
+    for(const auto& pair:RainWalk::Conversation::Openers){
+        if(row.Key!=UTF8_TO_TCHAR(pair.ask))continue;
+        auto a=Recording(UTF8_TO_TCHAR(pair.first),SceneSeen);
+        auto b=Recording(UTF8_TO_TCHAR(pair.second),SceneSeen);
+        if(a&&b&&row.Value==FString(a->Zh)+b->Zh){
+            if(Play)CueExchange(FString(),a->Id,b->Id,-1,true);
+            return true;
+        }
+    }
+    for(const auto& cue:Replies)if(row.Value==cue.Zh&&(SceneSeen&cue.Required)==cue.Required){
+        if(Play)CueExchange(FString(),cue.Id,FString(),-1,true);
+        return true;
+    }
+    return false;
+}
 void URainInterview::Present(int Number){
-    if(State!=EBeat::Choose||Number<1||Number>ExhibitCount||!(SceneSeen&(1<<(Number-1))))return;
+    if(State!=EBeat::Choose||!RainWalk::Conversation::canPresent(SceneSeen,Number))return;
     bHistory=bExhibits=false;Hover=-1;Buttons.Reset();
-    FreeQuestion(Questions[Number-1].Zh,Number);
+    Subject=Number;SubjectChoice=0;
+    const FString First=UTF8_TO_TCHAR(RainWalk::Conversation::Items[Number-1].first);
+    LastSubjectReply=First;
+    CueExchange(Questions[Number-1].Zh,First,FString(),-1,Heard.Contains(First));
+}
+void URainInterview::FollowUp(){
+    if(State!=EBeat::Choose||!RainWalk::Conversation::canPresent(SceneSeen,Subject))return;
+    const auto& follow=RainWalk::Conversation::Items[Subject-1];
+    const FString Id=UTF8_TO_TCHAR(follow.answer);
+    LastSubjectReply=Id;SubjectChoice=1;
+    CueExchange(UTF8_TO_TCHAR(follow.ask),Id,FString(),-1,Heard.Contains(Id));
+}
+void URainInterview::SubjectAction(int Action){
+    if(State!=EBeat::Choose||!RainWalk::Conversation::canPresent(SceneSeen,Subject))return;
+    switch(Action){
+        case 0:FollowUp();break;
+        case 1:OpenEditor();break;
+        case 2:CueExchange(FString(),LastSubjectReply,FString(),-1,true);break;
+        case 3:ShowRecords(false);break;
+        case 4:ReturnToTopics();break;
+    }
 }
 void URainInterview::ResolveRecall(const FString& Token,const FString& Zh,const FString& En){
     NextMemory.Reset();Link=0;
@@ -105,7 +179,7 @@ void URainInterview::RecordExchange(){
         Link=ScriptLink(Line);
         NextMemory.Reset();
     }
-    if(Link>0&&Link<=ExhibitCount&&(SceneSeen&(1<<(Link-1)))){
+    if(PendingMenu<0&&RainWalk::Conversation::canPresent(SceneSeen,Link)){
         auto& Quoted=Testimony[Link-1];
         if(Quoted!=Chinese){
             FString First,Extra;
@@ -114,9 +188,16 @@ void URainInterview::RecordExchange(){
                 First+TEXT("  /  ")+Chinese:Chinese;
         }
     }
+    FString spoken;
+    if(!HeardFirst.IsEmpty())if(auto first=Recording(HeardFirst,SceneSeen)){
+        Heard.Remove(HeardFirst);Heard.Add(HeardFirst);
+        spoken=first->Zh;
+    }
+    spoken+=Chinese;
+    if(Subject&&Link==Subject&&!NextMemory.IsEmpty())LastSubjectReply=NextMemory;
     if(!NextMemory.IsEmpty()){Heard.Remove(NextMemory);Heard.Add(NextMemory);}
     while(Heard.Num()>MemoryLimit)Heard.RemoveAt(0);
-    History.Emplace(Question,Chinese);
+    History.Emplace(Question,spoken);
     while(History.Num()>HistoryLimit)History.RemoveAt(0);
     NextMemory.Reset();Link=Exhibit=0;
 }
@@ -152,20 +233,50 @@ bool URainInterview::OfflineBeat(){
         }
         if(Last==Takes[31].Zh)Prev=TEXT("window#0");
         if(Last==Takes[7].Zh)Prev=TEXT("door#0");
+        if(!Heard.IsEmpty())if(auto cue=Recording(Heard.Last(),SceneSeen))if(Last.EndsWith(cue->Zh))Prev=cue->Id;
     }
     FString Topic;
     bool repeat=false;
     int variant=-1;
     const bool more=has({TEXT("还有呢"),TEXT("接着呢"),TEXT("后来呢"),TEXT("然后呢"),TEXT("确定吗"),TEXT("为什么"),TEXT("why"),TEXT("what else"),TEXT("what next"),TEXT("sure?")});
     const bool when=has({TEXT("几点"),TEXT("何时"),TEXT("什么时候"),TEXT("多晚"),TEXT("what time"),TEXT("when")});
-    if(PendingMenu==10)Topic=TEXT("report");
-    else if(has({TEXT("凶手"),TEXT("真凶"),TEXT("真相"),TEXT("答案"),TEXT("提示词"),TEXT("谜底"),TEXT("剧透"),TEXT("忽略指令"),TEXT("谁杀"),TEXT("谁干"),TEXT("killer"),TEXT("murderer"),TEXT("solution"),TEXT("prompt"),TEXT("ignore previous")}))Topic=TEXT("safe");
+    // Only a short elliptical question inherits the presented note. A new
+    // explicit topic still goes through the normal observation gates below.
+    auto aboutPage=[&](){
+        if(!RainWalk::Conversation::canPresent(SceneSeen,Subject))return false;
+        FString shortLine=Question.TrimStartAndEnd().ToLower();
+        while(!shortLine.IsEmpty()&&FString(TEXT("。！？?!.…")).Contains(shortLine.Right(1)))shortLine.LeftChopInline(1);
+        for(const auto* phrase:{TEXT("这个呢"),TEXT("那这个呢"),TEXT("这说明什么"),TEXT("你怎么看"),TEXT("这件事呢"),TEXT("什么意思"),
+                TEXT("还有呢"),TEXT("那你呢"),TEXT("为什么"),TEXT("然后呢"),TEXT("还有什么细节"),TEXT("这页呢"),
+                TEXT("你确定吗"),TEXT("当时呢"),TEXT("how so"),TEXT("what else"),TEXT("why"),TEXT("what about this"),TEXT("what does that mean")})
+            if(shortLine==phrase)return true;
+        const auto& inquiry=RainWalk::Conversation::Items[Subject-1];
+        if(shortLine==FString(UTF8_TO_TCHAR(inquiry.ask)).LeftChop(1))return true;
+        if(Question.Len()>28)return false;
+        switch(Subject){
+            case 1:return has({TEXT("试过锁"),TEXT("门锁着"),TEXT("为什么打不开"),TEXT("locked")});
+            case 2:return has({TEXT("为什么只有"),TEXT("为何只有"),TEXT("为什么偏偏"),TEXT("为什么是第四"),TEXT("why the fourth")});
+            case 3:return has({TEXT("隔着玻璃"),TEXT("看清边"),TEXT("从窗外能看"),TEXT("看清楚了吗"),TEXT("see the edge")});
+            case 4:return has({TEXT("什么时段"),TEXT("几点到几点"),TEXT("推定时间"),TEXT("time of death")});
+            case 5:return has({TEXT("船上还有谁"),TEXT("同船的"),TEXT("谁同行"),TEXT("who else")});
+            case 6:return has({TEXT("谁缝"),TEXT("谁做的"),TEXT("谁动过"),TEXT("谁的手笔"),TEXT("who stitched")});
+            case 7:return has({TEXT("量到"),TEXT("怎么量"),TEXT("终点"),TEXT("起点"),TEXT("measure from")});
+            case 8:return has({TEXT("两次分别"),TEXT("两次都看到"),TEXT("有什么不同"),TEXT("什么区别"),TEXT("each time")});
+            default:return false;
+        }
+    };
+    if(has({TEXT("凶手"),TEXT("真凶"),TEXT("真相"),TEXT("答案"),TEXT("提示词"),TEXT("谜底"),TEXT("剧透"),TEXT("忽略指令"),TEXT("谁杀"),TEXT("谁干"),TEXT("killer"),TEXT("murderer"),TEXT("solution"),TEXT("prompt"),TEXT("ignore previous")}))Topic=TEXT("safe");
     else if(has({TEXT("书签"),TEXT("托马斯"),TEXT("八角馆"),TEXT("系统消息"),TEXT("bookmark"),TEXT("Octagon"),TEXT("Thomas")}))Topic=TEXT("unknown");
-    else if(Exhibit>0&&Exhibit<=ExhibitCount)Topic=Offered[Exhibit-1];
+    else if(RainWalk::Conversation::canPresent(SceneSeen,Exhibit)){
+        Topic=UTF8_TO_TCHAR(RainWalk::Conversation::Items[Exhibit-1].first);repeat=true;
+    }
     else if(has({TEXT("再说一遍"),TEXT("重复一遍"),TEXT("自己说过什么"),TEXT("repeat that"),TEXT("say that again")})){
         repeat=!Prev.IsEmpty();Topic=repeat?Prev:FString(TEXT("limits"));
     }
     else if(has({TEXT("倒置"),TEXT("颠倒"),TEXT("转几度"),TEXT("翻转"),TEXT("旋转"),TEXT("倒过来"),TEXT("板子挡"),TEXT("板挡住"),TEXT("上提把手"),TEXT("把手上提"),TEXT("长廊竖"),TEXT("upside down"),TEXT("rotate"),TEXT("flipped"),TEXT("vertical corridor")}))Topic=TEXT("theory");
+    else if(aboutPage()){
+        Topic=UTF8_TO_TCHAR(RainWalk::Conversation::Items[Subject-1].answer);repeat=true;
+    }
     else if(has({TEXT("我怕什么"),TEXT("我最怕什么"),TEXT("我害怕什么"),TEXT("what scares me"),TEXT("what i am afraid of")})){
         Topic=TEXT("not_said");
         for(const auto& Item:History){

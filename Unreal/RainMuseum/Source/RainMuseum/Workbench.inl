@@ -46,6 +46,28 @@ void ARainPlayer::BindVolume(){
         return nullptr;
     };
     Binding=Sheet(TEXT("SM_Observations"));Turning=Sheet(TEXT("SM_NewLeaf"));
+    // The original reading light sat directly over the returning left hand.
+    // Move only the desk lamp higher and toward the spine. The new throw
+    // holds the centre of the paper at nearly the same illuminance.
+    for(TActorIterator<APointLight> It(GetWorld());It;++It){
+        if(!It->ActorHasTag(TEXT("Ink"))||FVector::DistSquared(It->GetActorLocation(),Bench+FVector(-21.,158.,-17.))>4.)continue;
+        if(auto* Light=Cast<UPointLightComponent>(It->GetLightComponent())){
+            It->SetActorLocation(Bench+FVector(-4.,169.,9.2));
+            Light->SetAttenuationRadius(137.f);
+            Light->SetIntensity(79.f);
+            Light->SetSpecularScale(.46f);
+        }
+        break;
+    }
+    if(auto A=Play->Get(TEXT("SM_NewLeaf"))){
+        auto* Page=A->GetStaticMeshComponent();
+        if(auto* Curl=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Archive/Workbench/M_CurledLeaf.M_CurledLeaf"))){
+            Turning=Page->CreateDynamicMaterialInstance(0,Curl);
+            Page->SetEvaluateWorldPositionOffset(true);
+            Page->SetBoundsScale(1.58f);
+            Page->ComponentTags.AddUnique(FName(TEXT("ArchiveCurl")));
+        }
+    }
     for(int i=0;i<=5;i++){
         FString path=FString::Printf(TEXT("/Game/Archive/Workbench/ArchiveSheet_%d.ArchiveSheet_%d"),i,i);
         Leaves.Add(LoadObject<UTexture2D>(nullptr,*path));
@@ -56,7 +78,6 @@ void ARainPlayer::BindVolume(){
     if(Turning&&Leaves.Num()==6){
         Turning->SetTextureParameterValue(TEXT("Spread"),Leaves[0]);
         Turning->SetTextureParameterValue(TEXT("Memory"),Leaves[0]);
-        Turning->SetScalarParameterValue(TEXT("Reverse"),0.f);
     }
     Journal::Bind(this,Play->Reader);
     UE_LOG(LogTemp,Display,TEXT("RAIN_BOOK %d textures · inner pages %d / outer leaf %d"),Leaves.Num(),int(Binding!=nullptr),int(Turning!=nullptr));
@@ -178,9 +199,16 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
         Cam=point+FVector(-.1864,.0087,.9824)*distance;
         Look=(point-Cam).Rotation();Look.Roll=.57f+.86f*push;
         Fov=48.4f;
-        const float leaf=RainWalk::fade(Q.leaf);
         bool turning=Q.leaf<1&&Q.previous!=Q.index;
         bool forward=Q.index>=Q.previous;
+        const RainWalk::PageTurn Turn(Q.leaf,forward);
+        const double lift=turning?FMath::Sin(PI*Turn.phase):0.;
+        // A small lean reveals the lifted edge without letting a near corner
+        // cross the upper crop at the high point of the turn.
+        Cam+=FVector(-2.75,1.12*Turn.side,14.8)*lift;
+        Fov+=float(9.12*lift);
+        Look=(point+FVector(.0,1.74*Turn.side,2.18)*lift-Cam).Rotation();
+        Look.Roll=.57f+.86f*push-.44f*lift*Turn.side;
         int left=turning&&forward?Q.previous:Q.index;
         int right=turning&&!forward?Q.previous:Q.index;
         Journal::Ensure(this,D.Reader,left,right);
@@ -189,14 +217,29 @@ void ARainPlayer::DisplayVolume(FVector& Cam,FRotator& Look,float& Fov){
             Binding->SetTextureParameterValue(TEXT("Memory"),Leaves[left]);
         }
         if(Turning){
-            float u=forward?leaf:1-leaf;
             Turning->SetTextureParameterValue(TEXT("Spread"),Leaves[left]);
             Turning->SetTextureParameterValue(TEXT("Memory"),Leaves[right]);
-            Turning->SetScalarParameterValue(TEXT("Reverse"),u>.498f?1.f:0.f);
-            D.Place(TEXT("SM_NewLeaf"),Bench+FVector(0,173,-82.7),FQuat(FVector::ForwardVector,u*PI));
+            const FVector spine=Bench+FVector(0.,173.,-84.8);
+            auto* A=D.Get(TEXT("SM_NewLeaf"));
+            const bool curled=A&&A->GetStaticMeshComponent()->ComponentHasTag(FName(TEXT("ArchiveCurl")));
+            if(curled){
+                Turning->SetScalarParameterValue(TEXT("TurnAngle"),float(Turn.angle));
+                Turning->SetScalarParameterValue(TEXT("TurnSide"),float(Turn.side));
+                Turning->SetScalarParameterValue(TEXT("Bow"),float(Turn.bend));
+                Turning->SetScalarParameterValue(TEXT("CornerLift"),float(Turn.lift));
+            }else Turning->SetScalarParameterValue(TEXT("Reverse"),Turn.rotation()>PI*.5?1.f:0.f);
+            D.Visible(TEXT("SM_NewLeaf"),turning);
+            if(turning){
+                D.Place(TEXT("SM_NewLeaf"),spine+FVector(0,0,curled?0.:2.1),
+                        FQuat(FVector::ForwardVector,Turn.rotation()));
+                if(curled)FHandwork::Leaf(Turn,spine,RightGlove.Get(),RightSleeve.Get());
+            }
         }
         return;
     }
+    // The spread and the model share a table. Cancelling in the middle
+    // of a turn must not leave a raised sheet beside the apparatus.
+    D.Visible(TEXT("SM_NewLeaf"),false);
     FQuat roll(FVector::ForwardVector,-Q.body);
     D.Place(TEXT("SM_Maquette"),Bench,roll);
     D.Place(TEXT("SM_BlackPlate"),Bench+roll.RotateVector(FVector(0,0,Q.board)),roll);

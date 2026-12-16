@@ -45,6 +45,13 @@ public:
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Turning;
     UPROPERTY(Transient) TArray<TObjectPtr<UTexture>> Leaves;
     UPROPERTY(Transient) TArray<TObjectPtr<UAudioComponent>> Atmos;
+    UPROPERTY(Transient) TArray<TObjectPtr<UAudioComponent>> Ferry;
+    UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> ChannelSources;
+    UPROPERTY(Transient) TArray<TObjectPtr<UAudioComponent>> ChannelBeds;
+    void LoadChannel();
+    void ChannelMix(float dt);
+    void LoadFerrySound();
+    void FerryMix(float dt);
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> Replay;
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> ThoughtVoice;
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> ThresholdVoice;
@@ -85,6 +92,19 @@ public:
     UPROPERTY(Transient) TObjectPtr<UPointLightComponent> Examination;
     void InstallInserts();
     void StartCase(bool Continue);
+    UPROPERTY(Transient) TObjectPtr<class UTextureCube> CrossingLight;
+    void LoadPassage();
+    void SetReflection(const FVector& Eye,const FRotator& Gaze,float Degrees,const FVector& Harbour,bool Track);
+    void ChangePassage(int Stage,bool Resume=false);
+    void SavePassage(bool Read=false);
+    void SpeakPassage(int Index,int Count);
+    void SetPassageLight(bool Deck,bool Invert);
+    void DrawPassageView(float dt,FVector& Eye,FRotator& Aim,float& Lens);
+    void TickPassage(float dt);
+    void PatrolAction(int id);
+    void CheckPassage();
+    bool TimepieceInput(float dt);
+    bool CanReadTime()const;
     void OpenTitle();
     void FinishFilm();
     void StartClosing();
@@ -110,6 +130,27 @@ class RAINMUSEUM_API ARainHUD : public AHUD
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> Marks;
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> Aperture;
+    UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> Timepiece;
+    void LoadTimepiece();
+    void ShowTimepiece(ARainPlayer* User,float W,float H);
+    void Frontispiece(ARainPlayer* User,float W,float H);
+    struct FLastMark {
+        FVector2D Point=FVector2D::ZeroVector;
+        double Start=-1, Last=-1;
+        int Id=-1;
+        bool Left=false;
+    };
+    FLastMark LastMarks[2];
+    FString LastObjective;
+    double ObjectiveTime=0;
+    void Glyph(int Index,float X,float Y,float W,float H,FLinearColor Tint);
+    void Etch(const FString& Word,float X,float Y,float Scale,FLinearColor Color,float Align=0.f,float Width=0.f);
+    void Keycap(const FString& Key,float X,float Y,float Radius,FLinearColor Tint,bool Chosen=true);
+    void ChoiceMark(int N,float X,float Y,float Scale,FLinearColor Color,bool Lit);
+    bool PromptAt(const FVector& At,int Id,const FString& Action,bool Talk=false,FVector2D* Reserve=nullptr);
+    void Pinpoint(float X,float Y,float Scale);
     bool DrawChapter(ARainPlayer* User,float W,float H);
     void DrawSettings(ARainPlayer* User,float W,float H);
     void Caption(ARainPlayer* User,float W,float H);

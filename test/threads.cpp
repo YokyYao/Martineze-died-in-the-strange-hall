@@ -4,9 +4,24 @@
 #include <cstring>
 #include <initializer_list>
 using Talk=RainWalk::Conversation;
+namespace Archive {
+using TCHAR=char;
+#define TEXT(x) x
+#include "../Unreal/RainMuseum/Source/RainMuseum/RecallBank.inl"
+#undef TEXT
+bool hasQuestion(const char* zh){
+    for(const auto& q:Questions)if(!std::strcmp(q.Zh,zh))return *q.File&&*q.En;
+    return false;
+}
+void hasReply(const char* id,int required){
+    for(const auto& reply:Replies)if(!std::strcmp(reply.Id,id)){
+        assert(reply.Required==required&&*reply.Zh&&*reply.En&&*reply.File);return;
+    }
+    assert(!"Missing recorded reply");
+}
+}
 int main(){
-    int tests=0;
-    uint64_t unlocked=0,all=0;
+    uint64_t all=0;
     for(int q=0;q<52;q++){
         if((q>=12&&q<20)||(q>=40&&q<44))assert(!Talk::question(q)&&!Talk::answer(q));
         const char* topic=Talk::topic(q);
@@ -16,22 +31,26 @@ int main(){
             for(int j=0;j<q;j++)assert(std::strcmp(Talk::topic(j),topic));
             all|=Talk::flag(q);assert(Talk::answer(q+1));}
     }
-    for(int g=0;g<4;++g)for(int seen=0;seen<32;seen++)for(int offset=0;offset<3;++offset){
-        uint64_t memory=0;
-        for(int i=0;i<45;++i){
-            auto q=Talk::next((i+offset)%3,seen,memory,g);
-            if(q>=44)assert(q==44+2*g && !(memory&Talk::flag(q)));
-            assert(Talk::question(q));
-            if(q==6||q==28)assert(seen&1);
-            if(q==30||q==32)assert(seen&4);
-            if(q==10||q==38||q==8)assert(seen&8);
-            if(q==34||q==36)assert(seen&16);
-            int key=q==20?0:q==22?2:q==24?4:q==26?24:q==28?6:q==32?30:q==36?34:q==38?10:-1;
-            if(key>=0)assert(memory&Talk::flag(key));
-            memory|=Talk::flag(q);++tests;
-        }
-        unlocked|=memory;
+    assert(__builtin_popcountll(all)==20);
+    uint64_t saved=Talk::flag(38)|Talk::flag(30); // previous builds used these for evidence
+    for(int seat=0;seat<3;++seat){
+        assert(!Talk::asked(saved,seat)&&Talk::unasked(saved)==seat);
+        int id=Talk::next(seat,0,0);
+        for(int seen:{0,1,137,255})for(int gesture:{0,1,2,3})
+            assert(id==Talk::next(seat,seen,all,gesture));
+        const auto& line=Talk::Openers[seat];
+        assert(Archive::hasQuestion(line.ask));
+        Archive::hasReply(line.first,0);Archive::hasReply(line.second,0);
+        saved|=Talk::flag(id);
+        assert(Talk::asked(saved,seat)&&Talk::next(seat,255,saved)==id);
     }
-    assert(unlocked==all&&__builtin_popcountll(all)==20);
-    printf("All 20 spoken exchanges accessible, no premature follow-ups in %d transitions.\n",tests);
+    assert(Talk::unasked(saved)==3&&!Talk::canPresent(255,0)&&!Talk::canPresent(255,9));
+    for(int n=1;n<=Talk::Count;n++){
+        const int bit=1<<(n-1);
+        assert(!Talk::canPresent(255^bit,n)&&Talk::canPresent(bit,n));
+        const auto& item=Talk::Items[n-1];
+        assert(*item.prompt&&Archive::hasQuestion(item.ask));
+        Archive::hasReply(item.first,bit);Archive::hasReply(item.answer,bit);
+    }
+    puts("PASS · 3 fixed two-line exchanges, legacy flags, 8 independent exhibit follow-ups and recorded cue IDs");
 }

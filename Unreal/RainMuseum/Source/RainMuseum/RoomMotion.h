@@ -35,7 +35,7 @@ struct Door {
 };
 struct Walk {
     // The early camera reels deliberately use the empty room from the night before.
-    bool occupied=false;
+    bool occupied=false,catwalk=false;
     Door door[5];
     int held=-1;
     float stepX=0,stepZ=0,facing=0,level=0;
@@ -164,6 +164,7 @@ struct Walk {
     }
     bool valid(float newX,float newZ)const{
         if(abs(newX)>12.09||newZ< -5.61||newZ>8.69)return false;
+        if(catwalk&&newZ>4.53f&&abs(newX)>1.91f)return newZ>4.63f&&newZ<5.796f;
         if(newZ>4.53&&abs(newX)>1.91)return false;
         if(!(seen&16)&&abs(newX+4.721f)<.357f&&newZ< -5.553f)return false;
         if(newZ>3.34&&newZ<=4.53&&abs(newX)>.716)return false;

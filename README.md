@@ -1,6 +1,6 @@
 # 马丁内斯死在惊奇馆 · 巨人馆
 
-**开发版 0.2.0　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
+**开发版 0.3.4　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
 
 ## 要装什么才能玩？
 
@@ -12,7 +12,7 @@ GitHub 提供可编译的游戏工程。下载源码 ZIP 后，需要在 Mac 上
 | 从 GitHub 下载，还想和恋人自由聊天 | 在上面基础上加 **arm64 版 Python 3.11**，再用脚本下载约 **5.71 GB** 的 AI 模型 | 先运行一次 `安装本地对话.command`，再启动游戏，按 Esc 进入「声音与画面 / 本地 AI」 |
 | 已经拿到带模型的 Mac 独立版 | 无需另装 UE、Xcode 或 Python | 双击 `巨人馆·Unreal.app` |
 
-**建议先玩基础版。** 角色、手部和建筑模型、动画、贴图、对白、塔的手记朗读和复盘配乐都已包含。无需 Blender、Tripo、原模、剧本文件或付费 API。关闭 AI 也能调查、打字询问常见话题、举证和看完整复盘。
+**建议先玩基础版。** 角色、手部和建筑模型、动画、贴图、对白、塔的手记朗读、场景配乐和复盘音效都已包含。无需 Blender、Tripo、原模、剧本文件或付费 API。关闭 AI 也能调查、打字询问常见话题、举证和看完整复盘。
 
 ## 从 GitHub 启动
 
@@ -61,19 +61,36 @@ UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command
 
 </details>
 
+## 序章 · 无名之客
+
+| 中心岛的八角馆 | 东行客船 |
+| --- | --- |
+| [![灯塔后的八角馆](Unreal/screens/octagon.png)](Unreal/screens/octagon.png) | [![开往巨人馆的客船](Unreal/screens/steamer.png)](Unreal/screens/steamer.png) |
+
+新档从八角馆外的海面开始。旧报纸带出马丁内斯数周前的公告，塔决定回到这片海。管家递来书签。码头铃响，船长拉开八角馆的大门，招呼塔、恋人和节制去东岛。约 65 秒后，恋人抬头问你画得像不像码头，你就可以操作塔。旧档进入菜单后选「从序章开始」可观看开场，空格暂停，回车跳过。
+
+左上角的怀表显示剧情时间。船上从 13:12 起算，游玩一秒走一秒，交谈和看表时也照常走。Esc 暂停菜单会停表，过场跳到下一时段时再按剧情校时。按 **Tab**，或按住 **Option** 点击怀表，放大后能读到表盘上的 day1、day2 或 day3。再按一次 Tab 或点击收起。已有船上书签时，「从序章开始」会先要求确认。确认后重置船上的进度，保留东岛和清晨手记。按 Esc 进入「章节选择」也能接续已保存的进度。
+
+开场中塔、马丁内斯、管家、船长和恋人的英文对白采用 Seed Audio 1.5 预录。玩家接手后的船上问答、初访和手记主要用本地 Qwen3‑TTS 1.7B 预录。两个阶段的声线有差别。剧情配中英字幕。游玩时无需语音模型或云端账号。按 **Esc** 打开「声音与画面 / 本地 AI」，可分别调节配乐、环境音和对白。
+
+1. 对准恋人按 **T**，可以选「我还以为是条船。」回应她，或问她为什么画这个码头。连续的上下句会自动讲完，问过的题目保留在原位并变灰。按 **E** 结束交谈。低头对准邀请函，按 **E** 阅读，再按 **E** 收起。
+2. 从侧甲板绕去船头，和节制聊一句，再用望远镜看东岛。**G** 只转动视线。**N** 可回看九人的分船表和航行记录。报纸、行李舱、旧皮箱、海图、船长和舵轮都可额外探索。
+3. 完成邀请函、恋人、节制和望远镜四项互动，在船头按 **回车** 前往东岛。想体验航行效果，可以在船尾看八角馆和尾流，走到前甲板对准黄铜望远镜按 **E**，用鼠标环视、滚轮变焦，再按 **E** 放下。乘缆车时可以移动鼠标看向窗外或同伴，用滚轮调节视野。八角馆在序章过场中展示，客轮和东岛的巨人馆可自由探索。
+
 ## 第一章 · 第二扇窗
 
 昨夜，塔和恋人从窗外看进书房。清晨，两人站回同一个位置。为什么这一次，看到的东西变了？
 
-你扮演塔，走进四间书房，调查现场的四个人和身边的物件。沿途有 22 处可以细看的地方，8 份手记可以出示给恋人，或带到能翻转的建筑模型前。主持人会追问你选择证据的理由。本次试玩从短片直接进入巨人馆，围绕同一处现场的三个疑点展开。没有倒计时，体验目标约 15 至 25 分钟。完成建筑复原后有可控制的慢镜头、手记与终场对白，凶手身份留在后续故事中。
+你扮演塔，走进四间书房，调查现场的四个人和身边的物件。沿途有 22 处可以细看的地方，8 份手记可以出示给恋人，或带到能翻转的建筑模型前。主持人会追问你选择证据的理由。初访、夜查和清晨调查相互衔接，围绕同一处现场的三个疑点展开。没有倒计时。完成建筑复原后有可控制的慢镜头、手记与终场对白，凶手身份留在后续故事中。
 
 ![巨人馆的双扇门与塔的第一人称手部](Unreal/screens/gate.png)
 
 ## 第一次进馆
 
-1. 开场约 52 秒，空格暂停，回车跳过。走到门前，出现提示按 **E**。进馆后先听恋人说完，再走近、面向她按 **T**。可以问她「你昨晚觉得哪里不太对劲？」。
-2. 面向可疑物品靠近调查。低处的东西要低头看。手记有英文朗读与中文字幕。杂物、私人物品也能翻看，未必能用于举证。
-3. 拿到两份记录后按 **M**，选择两页尝试解释。可以先说其中一页证明了什么，再转动模型验证另一页。想回现场时可随时退出模型。
+1. 缆车靠站后留意门前值守的人。按 **E** 开门，穿过中厅向左转，在第一间书房按 **T** 找节制交谈。等交卡结束，按 **回车** 离馆。先试门，再沿缆车站外廊看四扇窗。**E** 撑上窗台，再按 **E** 放下。清晨回到最后看过的那一扇。
+2. 进入清晨调查后与恋人交谈，**T** 可以输入自己的问题。固定话题保持原样。用 **F** 出示手记后，再按 **E** 追问或 **T** 自由分析该件证物。船上的对话只提供事先配音的话题。
+3. 面向可疑物品靠近调查。低处的东西要低头看。手记有英文朗读与中文字幕。杂物、私人物品也能翻看，未必能用于举证。
+4. 拿到两份记录后按 **M**，选择两页尝试解释。可以先说其中一页证明了什么，再转动模型验证另一页。想回现场时可随时退出模型。
 
 | 调查 | 操作 |
 | --- | --- |
@@ -89,7 +106,7 @@ UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command
 | 继续查阅 | 复原成功后，在模型前按 B 重读复盘手记。K 进入终场。回到现场后，B 仍是昨夜的缆车 |
 | 暂停和退出 | 走动时按 Esc，可以调设置、返回主菜单或点「退出游戏」。在对话、物件或模型里先按 Esc 回到现场 |
 
-本机自动保存现场进度、已解锁手记、每组物证的草稿、已确认的推理及最近 24 轮完成的对话。启动后选「继续调查」接着玩。存档只保留一轮主进度，确认「从头开始」并进入新现场后才替换。开发工程和独立包各用自己的存档。
+本机自动保存现场进度、已解锁手记、每组物证的草稿、已确认的推理及最近 24 轮完成的对话。选「继续游戏」接上次进度。航程、东岛探访和清晨调查分别保存。切换章节会保留其他章节的书签。确认重开清晨调查前，游戏会先将旧手记另存至存档里的 Backups 目录。开发工程和独立包各用自己的存档。
 
 | 向恋人出示物证 | 塔的手记 |
 | --- | --- |
@@ -123,6 +140,10 @@ UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command
 
 [游戏代码](Unreal/RainMuseum/Source/RainMuseum)负责移动、物品、对话、模型和举证。[本地角色](agent)负责语义识别与对白。案情相关的[回归测试](test)含有剧透，建议通关后阅读。
 
-[复盘混音](Unreal/RainMuseum/Content/Archive/Sound/mech1.uasset)包含自制机械拟音和贝多芬《科里奥兰序曲》Op. 62 的片段。音乐依据 [Breitkopf & Härtel 1862 年版 B.18](https://imslp.org/wiki/Coriolan%2C_Op.62_%28Beethoven%2C_Ludwig_van%29) 前六页摘编，在本地用 [Versilian Studios VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) 的 [CC0 采样](https://github.com/sgossner/VSCO-2-CE/blob/master/LICENSE)渲染。调查阶段保留雨、浪、脚步和人声。
+[复盘混音](Unreal/RainMuseum/Content/Archive/Sound/mech1.uasset)包含自制机械拟音和贝多芬《科里奥兰序曲》Op. 62 的片段。音乐依据 [Breitkopf & Härtel 1862 年版 B.18](https://imslp.org/wiki/Coriolan%2C_Op.62_%28Beethoven%2C_Ludwig_van%29) 前六页摘编，在本地用 [Versilian Studios VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) 的 [CC0 采样](https://github.com/sgossner/VSCO-2-CE/blob/master/LICENSE)渲染。另有 [10 段场景配乐](Unreal/RainMuseum/Content/Archive/Sound) 取自同一版本，分别用于开场、客船、缆车、首访、返馆、夜巡、晨雾、发现、调查与推理。对白会压低配乐音量。环境声包含船舱、甲板、浪涌和雨声，望远镜、门卡、缆车踏板和舱门另有同步拟音。
 
-游戏里用到的节制、三名守卫、恋人和塔均使用加工后的 Tripo 人物资产。仓库聚焦这一个可玩关卡。原剧本、原模、影视母版、第三方模型权重、引擎、编译产物及个人配置不随工程上传。
+游戏里用到的节制、三名守卫、恋人和塔均使用加工后的 Tripo 人物资产。客轮、八角馆、望远镜和皮箱以 Tripo 网格为基础。船身外板、索具、门廊、书厅和铜穹顶都在 Blender 里重新制作。可步行的甲板和客舱另有按尺度制作的结构，保留楼梯、移动门和道具交互。原剧本、原模、影视母版、第三方模型权重、引擎、编译产物及个人配置不随工程上传。
+
+序章的海面由游戏实时计算，船头破浪、漂沫和船体升沉共用同一套波浪参数。工程中已带有材质和场景资源，试玩无需另装水体插件或下载模型。实现参考了 Epic 的 [Water Waves 说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/simulating-waves-using-the-water-waves-asset-in-unreal-engine)。
+
+序章使用的海天环境来自 Poly Haven 的 [Kloppenheim 01 Pure Sky](https://polyhaven.com/a/kloppenheim_01_puresky)。近岸与航道使用 [Coastal Cliff 01](https://polyhaven.com/a/coastal_cliff_01)、[02](https://polyhaven.com/a/coastal_cliff_02)、[04](https://polyhaven.com/a/coastal_cliff_04)、[Coast Rocks 02](https://polyhaven.com/a/coast_rocks_02)、[05](https://polyhaven.com/a/coast_rocks_05) 和 [Cliff Side](https://polyhaven.com/a/cliff_side)。石材、木料与金属采用 [Rock 01](https://polyhaven.com/a/rock_01)、[White Plaster Rough 01](https://polyhaven.com/a/white_plaster_rough_01)、[Plaster Stone Wall 02](https://polyhaven.com/a/plaster_stone_wall_02)、[Fine Grained Wood](https://polyhaven.com/a/fine_grained_wood) 和 [Rusty Metal Sheet](https://polyhaven.com/a/rusty_metal_sheet)。这些 Poly Haven 源资产按 [CC0](https://polyhaven.com/license) 提供。

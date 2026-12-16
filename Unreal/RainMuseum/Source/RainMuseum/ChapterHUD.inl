@@ -36,49 +36,57 @@ bool ARainHUD::DrawChapter(ARainPlayer* User,float W,float H){
         const bool paused=C.Mode==FEastChapter::Pause,done=C.Mode==FEastChapter::Credits;
         DrawRect(FLinearColor(.001,.004,.008,question?.65:paused?.49:.155),0,0,W,H);
         strip(0,W*.725f,.952f,true);strip(H,H-168*k,.62f,false);
-        const float x=W*.084f,y=H*.5f,wide=393*k;
+        const float x=W*.084f,y=H*.5f,wide=(C.Chapters||question?497.f:393.f)*k;
         const auto copper=FLinearColor(.78,.466,.186,.69);
         const float rule=y-238*k;
         DrawLine(x,rule,x+53*k,rule,copper,1.52*k);
         write(done?TEXT("E A S T    I S L A N D      /      E P I L O G U E"):TEXT("S E V A L I N      /      E A S T    I S L A N D"),
               x+69*k,rule,1.011f,gold);
-        FString name=question?(C.Confirm==FEastChapter::Quit?TEXT("退出游戏？"):TEXT("重新开始？")):
-             paused?TEXT("暂  停"):done?TEXT("东岛卷终"):TEXT("巨  人  馆");
-        if(!question&&User->Inscription)ChapterTitle(this,User->Inscription,paused?2:done?1:0,x,y-158*k,(paused||done?86.f:99.f)*k,1.f);
+        FString name=C.Confirm==FEastChapter::Transfer?(C.Chosen==8?TEXT("清晨调查"):TEXT("抵达东岛")):
+             question?(C.Confirm==FEastChapter::Quit?TEXT("退出游戏？"):TEXT("重新开始？")):
+             C.Chapters?TEXT("章节选择"):paused?TEXT("暂  停"):done?TEXT("东岛卷终"):TEXT("巨  人  馆");
+        if(!question&&!C.Chapters&&User->Inscription)ChapterTitle(this,User->Inscription,paused?2:done?1:0,x,y-158*k,(paused||done?86.f:99.f)*k,1.f);
         else write(name,x-3*k,y-158*k,question||done?3.93f:4.81f,paper);
         FString status;
-        if(question)status=C.Confirm==FEastChapter::Quit?
-            (C.PrologueSeen&&C.Mode!=FEastChapter::Title?TEXT("保留本次调查进度，返回桌面。"):TEXT("返回桌面。")):
-            TEXT("进入新现场后，将替换上一次的调查进度。");
+        if(C.Confirm==FEastChapter::Quit)status=C.PrologueSeen&&C.Mode!=FEastChapter::Title?TEXT("保留本次调查进度，返回桌面。"):TEXT("返回桌面。");
+        else if(question&&C.Chosen==8)status=TEXT("重新调查会先备份原手记。航程和东岛书签都会保留。");
+        else if(question&&C.Chosen==0)status=TEXT("重新启航只重置船上进度。东岛和清晨手记都会保留。");
+        else if(question)status=TEXT("重新开始会替换初访和夜查的书签，清晨调查会保留。");
+        else if(C.Chapters)status=TEXT("船上航程、东岛探访与清晨调查分别保存。");
+        else if(paused&&D.Route.active())status=D.Route.ship()?TEXT("序章   ·   无名之客"):TEXT("第一章   ·   第二扇窗");
         else if(done)status=FString::Printf(TEXT("建筑之谜已解开     ·     收录 %d 份手记"),S.count()+int(Q.keepsake)+Q.Pop(int(Q.scraps)));
         else if(paused)status=FString::Printf(TEXT("已核对 %d / 3 个疑点      ·      物证 %d / 8"),Q.stage,S.count());
-        else status=TEXT("第一章      第二扇窗");
-        write(status,x,y-87*k,1.298f,cool);
+        else if(C.HasSave&&!D.Route.started())status=TEXT("已有清晨手记。可从序章开始，补玩初访和夜查。");
+        else status=TEXT("序章   无名之客     /     第一章   第二扇窗");
+        write(status,x,y-87*k,1.298f,cool,0,W*.74f);
         DrawLine(x,y-51*k,x+wide,y-51*k,copper,1.03f*k);
+        const float step=C.options()>6?50.f:C.options()>5?56.f:61.f;
+        const float row=FMath::Min(step,56.f)*k;
         for(int i=0;i<C.options();i++){
-            float top=y+(-30+62*i)*k;
-            bool over=UI&&UI->Target(Menu::key(i),x-8*k,top,wide+8*k,56*k);
-            if(over&&UI->Moved)C.Selection=i;
-            bool lit=i==C.Selection||over;
+            float top=y+(-35+step*i)*k,mid=top+row*.5f;
+            bool over=UI&&UI->Target(Menu::key(i),x-8*k,top,wide+8*k,row);
+            if(over&&UI->Moved&&C.Guard<=0&&!question)C.Selection=i;
+            bool lit=i==C.Selection;
             if(lit){
-                DrawRect(FLinearColor(.674,.451,.213,.167),x-9*k,top,wide+9*k,56*k);
-                DrawRect(gold,x-9*k,top,2.6f*k,56*k);
-                DrawLine(x+wide-37*k,top+28*k,x+wide-17*k,top+28*k,gold,k);
-                DrawLine(x+wide-24*k,top+21*k,x+wide-17*k,top+28*k,gold,k);
-                DrawLine(x+wide-24*k,top+35*k,x+wide-17*k,top+28*k,gold,k);
-            }
-            write(FString::Printf(TEXT("0%d"),i+1),x+15*k,top+28*k,.933f,lit?gold:cool);
-            write(Menu::name(C,i),x+64*k,top+28*k,1.418f,lit?paper:cool);
+                DrawRect(FLinearColor(.674,.451,.213,.167),x-9*k,top,wide+9*k,row);
+                DrawRect(gold,x-9*k,top,2.6f*k,row);
+                DrawLine(x+wide-37*k,mid,x+wide-17*k,mid,gold,k);
+                DrawLine(x+wide-24*k,mid-7*k,x+wide-17*k,mid,gold,k);
+                DrawLine(x+wide-24*k,mid+7*k,x+wide-17*k,mid,gold,k);
+            }else if(over)DrawRect(FLinearColor(.674,.451,.213,.086f),x-9*k,top,wide+9*k,row);
+            write(FString::Printf(TEXT("%02d"),i+1),x+15*k,mid,.933f,lit||over?gold:cool);
+            write(Menu::name(C,D.Route,i),x+64*k,mid,1.418f,lit||over?paper:cool,0,wide-114*k);
         }
-        if(done&&!question){
+        if(done&&!question&&!C.Chapters){
             write(TEXT("我知道他们是怎么消失的了。"),W*.921f,H*.67f,1.352f,paper,1);
             write(TEXT("还有一个人，知道我们会从哪儿往里看。"),W*.921f,H*.67f+41*k,1.214f,cool,1);
         }
         write(C.Warning?C.Status:TEXT("↑  ↓    选择        回车    确认        鼠标    点击"),
               x,H-62*k,1.032f,C.Warning?gold:cool);
-        write(TEXT("巨人馆     /     试玩版   0.2"),W*.932f,H-62*k,.991f,cool,1);
+        write(TEXT("巨人馆     /     试玩版   0.3"),W*.932f,H-62*k,.991f,cool,1);
         return true;
     }
+#include "PassageHUD.inl"
     auto speech=[&](float yy,bool voice,bool boxed){
         const int line=D.Reader.Line();
         if(line<0||!D.Reader.Playing)return;
@@ -143,14 +151,8 @@ bool ARainHUD::DrawChapter(ARainPlayer* User,float W,float H){
         write(badge,W-45*k,43*k,.966f,C.Warning?gold:cool,1);
     }
     if(!D.bHelp&&S.held<0){
-        if(S.time<=9||C.Prompt>0){
-            strip(0,184*k,.73f,false);
-            write(TEXT("第一章    /    巨人馆"),49*k,48*k,1.089f,gold);
-            if(S.time<=9&&User->Inscription)ChapterTitle(this,User->Inscription,3,49*k,95*k,37*k,1.f);
-            else write(S.time<=9?TEXT("第二扇窗"):FTheoryDesk::QuestionAt(S,Q),49*k,94*k,S.time<=9?1.91f:1.31f,paper,0,W*.71f);
-            if(!S.door[0].opening)write(TEXT("管家已解锁大门。走近，按 E 推门。"),49*k,144*k,1.135f,cool);
-        }else if(C.Reveal>0){
-            write(TEXT("第二书房      /      06 : 20"),49*k,49*k,1.169f,gold);
+        if(C.Prompt>0&&S.time>9.f){
+            Etch(FTheoryDesk::QuestionAt(S,Q),W*.5f,H-63*k,1.235f*k,paper,.5f,W*.73f);
         }else if(!D.bClean&&S.guideTime>0){
             write(TEXT("G    再次辨认方向"),46*k,H-89*k,1.16f,gold);
         }

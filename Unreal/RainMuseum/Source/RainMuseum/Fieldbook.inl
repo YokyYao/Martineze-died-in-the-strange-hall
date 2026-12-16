@@ -106,7 +106,10 @@ void ARainPlayer::ReadEntry(float dt){
         StopEntry();
         if(Target<0||Target>=int(UE_ARRAY_COUNT(Pages)))return;
         Read.Current=Target;
-        Read.Delay=Again?.01f:Ch.film()?.31f:S.notes?(Q.leaf<1?.538f:.298f):.08f;
+        // Do not speak the incoming entry while the outgoing text is still
+        // facing the reader. A second click can replace a turn in progress.
+        const float PageDelay=Q.leaf<1.f?(1.f-Q.leaf)*RainWalk::PageTurn::Duration+.038f:.298f;
+        Read.Delay=Again?.01f:Ch.film()?.31f:S.notes?PageDelay:.08f;
         // Guided read-through and explicit replay animate the strokes. When
         // browsing back to a finished spread, show the full page immediately.
         if((Q.autoRead||Again)&&Target>=6&&Target<=8&&Leaves.IsValidIndex(Target)){
@@ -134,7 +137,12 @@ void ARainPlayer::ReadEntry(float dt){
                 ReadingWave->SetSampleRate(24000);ReadingWave->NumChannels=1;ReadingWave->Duration=Page.Duration;
                 ReadingWave->SoundGroup=SOUNDGROUP_Voice;ReadingWave->bLooping=false;
                 ReadingWave->QueueAudio(Wave.GetData()+44,Wave.Num()-44);
-                ReadingVoice=UGameplayStatics::SpawnSound2D(this,ReadingWave,.873f*DialogueGain(),1,0,nullptr,false,false);
+                ReadingVoice=UGameplayStatics::CreateSound2D(this,ReadingWave,.873f*DialogueGain(),1,0,nullptr,false,false);
+                if(ReadingVoice){
+                    ReadingVoice->bReverb=false;
+                    ReadingVoice->bAllowSpatialization=false;
+                    ReadingVoice->Play();
+                }
                 Read.HasAudio=IsValid(ReadingVoice);
             }else UE_LOG(LogTemp,Error,TEXT("RAIN_JOURNAL invalid sheet recording %d"),Target);
         }

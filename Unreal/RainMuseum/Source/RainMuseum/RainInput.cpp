@@ -51,6 +51,9 @@ void FRainInput::Mode(APlayerController* PC,bool Show,const TSharedPtr<SWidget>&
     PC->bShowMouseCursor=Show;
     PC->CurrentMouseCursor=EMouseCursor::Default;
     if(!Show){
+        // macOS emits the pointer's trip back to the centre as a relative delta.
+        // Prevent that synthetic motion from tilting the first-person camera.
+        SettleFrames=3;
         PC->SetInputMode(FInputModeGameOnly());
         return;
     }
@@ -102,7 +105,7 @@ bool FRainInput::HandleKeyDownEvent(FSlateApplication& App,const FKeyEvent& Ev){
         else if(Cmd&&(K==EKeys::J||K==EKeys::G||K==EKeys::Q||K==EKeys::R||K==EKeys::Enter||K==EKeys::E||K==EKeys::One||K==EKeys::Two||
                       K==EKeys::Three||K==EKeys::Four||K==EKeys::Five||K==EKeys::Six||K==EKeys::Seven||K==EKeys::Eight||K==EKeys::N||K==EKeys::SpaceBar)){}
         else return false;
-    }else if(Ev.IsCommandDown()||Ev.IsAltDown())return false;
+    }else if(Ev.IsCommandDown()||(Ev.IsAltDown()&&K!=EKeys::Tab&&K!=EKeys::Escape))return false;
     if(!Ev.IsRepeat())Pressed.Add(K);
     return true;
 }
@@ -114,7 +117,7 @@ bool FRainInput::HandleMouseButtonDownEvent(FSlateApplication& App,const FPointe
     if(!Foreground(App)||!UpdatePointer(Ev.GetScreenSpacePosition()))return false;
     auto K=Ev.GetEffectingButton();
     if(K==EKeys::LeftMouseButton){
-        for(const auto& T:Targets)if(T.Bounds.IsInsideOrOn(Point)){Pressed.Add(T.Key);return true;}
+        if(PressAt(Point))return true;
         if(auto Field=Editor.Pin())if(Field->GetCachedGeometry().IsUnderLocation(Ev.GetScreenSpacePosition()))return false;
     }
     Pressed.Add(K);return true;
@@ -123,15 +126,24 @@ bool FRainInput::HandleMouseWheelOrGestureEvent(FSlateApplication& App,const FPo
     if(!Foreground(App)||Editor.IsValid()||!UpdatePointer(Ev.GetScreenSpacePosition())||FMath::IsNearlyZero(Ev.GetWheelDelta()))return false;
     Pressed.Add(Ev.GetWheelDelta()>0?EKeys::MouseScrollUp:EKeys::MouseScrollDown);return true;
 }
+bool FRainInput::PressAt(FVector2D At){
+    if(!Visible)return false;
+    for(const auto& T:Targets)if(T.Contains(At)){Pressed.Add(T.Key);return true;}
+    return false;
+}
 bool FRainInput::Target(FKey Key,float X,float Y,float W,float H){
     FBox2D Bounds(FVector2D(X,Y),FVector2D(X+W,Y+H));
     Targets.Add({Key,Bounds});
     return Visible&&Inside&&Bounds.IsInsideOrOn(Point);
 }
+bool FRainInput::RoundTarget(FKey Key,float X,float Y,float Radius){
+    Targets.Add({Key,FBox2D(FVector2D(X-Radius,Y-Radius),FVector2D(X+Radius,Y+Radius)),Radius});
+    return Visible&&Inside&&Targets.Last().Contains(Point);
+}
 void FRainInput::Pointer(ARainHUD* Hud,float W,float H)const{
     if(!Visible||!Inside||!FSlateApplication::IsInitialized()||!Foreground(FSlateApplication::Get()))return;
     // A fine brass halo remains visible even if a platform hides the hardware cursor.
-    for(const auto& T:Targets)if(T.Bounds.IsInsideOrOn(Point)){
+    for(const auto& T:Targets)if(T.Contains(Point)){
         float r=FMath::Clamp(FMath::Min(W/1440,H/810),.8f,1.85f)*10.f;
         for(int i=0;i<12;i++){
             const double a=i*UE_PI/8.,b=(i+1)*UE_PI/8.;

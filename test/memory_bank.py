@@ -122,6 +122,17 @@ def slice_chapter():
     # The new records above the five original bits have to work on their own.
     # A statement from the player never counts as having looked at an object.
     assert len(bank.ASK)==len(bank.OFFER)==8
+    for n,(topic,i) in enumerate(((a,b) for a,b,_ in bank.INQUIRIES),1):
+        seen=1<<(n-1)
+        focused=actor.recall(ask('那这个呢？',seen,subject=n))
+        assert focused==(topic,[actor.MEMORY[topic][i]])
+        assert actor.delivery(topic,focused[1][0],seen)['link']==n
+        assert actor.recall(ask('那这个呢？',0,subject=n))!=focused
+        assert actor.recall(ask('凶手是谁？',seen,subject=n))[0]=='safe'
+        assert actor.recall(ask('你以前喜欢画什么？',seen,subject=n))[0]=='past'
+    combined=''.join(zh for zh,_ in actor.MEMORY['watch'])
+    assert actor.recall(ask('他们去哪了？',0,history=[['昨晚，你也觉得不对劲吗？',combined]],
+                            heard=['watch#0','watch#1']))[0]=='guard_where'
     for n,q,follow_up in [
         (6,'节制衣袋里是哪张卡？','谁缝的？'),
         (7,'长廊到底有多长？','从哪儿量到哪儿？'),
