@@ -30,6 +30,28 @@ def ignore(directory,names):
 def tree(src,dest):
     shutil.copytree(src,dest,copy_function=duplicate,ignore=ignore)
 
+def portable_terminal_libs(here):
+    """Conda's ncurses may re-export libtinfo via an absolute build path."""
+    for suffix in ('', 'w'):
+        lib=here/f'libncurses{suffix}.6.dylib'
+        if not lib.is_file():continue
+        name=f'libtinfo{suffix}.6.dylib'
+        linked=subprocess.check_output(['/usr/bin/otool','-L',lib],text=True)
+        for line in linked.splitlines()[1:]:
+            dependency=line.strip().split(' (compatibility version')[0]
+            if dependency!=str(LIB/name):continue
+            duplicate(LIB/name,here/name)
+            target='@loader_path/'+name
+            subprocess.run(['/usr/bin/install_name_tool','-change',dependency,target,lib],check=True)
+            updated=subprocess.check_output(['/usr/bin/otool','-L',lib],text=True)
+            if dependency in updated or target not in updated:raise RuntimeError(f'Failed to relocate {lib}')
+            for file in (here/name,lib):
+                subprocess.run(['/usr/bin/codesign','-f','-s','-','--timestamp=none',file],check=True)
+                subprocess.run(['/usr/bin/codesign','--verify','--strict',file],check=True)
+            notice=next((LIB.parents[2]/'pkgs').glob('ncurses-*/info/licenses/COPYING'),None)
+            if notice and not (here/'ncurses-COPYING.txt').exists():
+                duplicate(notice,here/'ncurses-COPYING.txt')
+
 def libs(here):
     dynamic=here/'python3.11/lib-dynload'
     current=list(dynamic.glob('*.so'))
@@ -42,6 +64,7 @@ def libs(here):
             if (here/name).exists():continue
             duplicate(LIB/name,here/name)
             current.append(here/name)
+    portable_terminal_libs(here)
 def stage(dest):
     if sys.version_info[:2]!=(3,11) or sys.prefix==sys.base_prefix:
         raise RuntimeError('use agent/.venv/bin/python (3.11)')
