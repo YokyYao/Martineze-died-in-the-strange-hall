@@ -170,9 +170,12 @@ struct FRainRuntime
         int Cue=-1,Visit=-1;
     } CabinSound;
     struct FSoundSpot {
-        float Mix[13]={},Playtime[13]={},Duck=1.f,LastT=-1.f,Read=-1.f;
-        int Started[13]={},Line=-1,Exam=-1,Serial=-1;
-        bool Paused=false,Dropping=false,Live[13]={};
+        static constexpr int Tracks=16;
+        float Mix[Tracks]={},Playtime[Tracks]={},Duck=1.f,LastT=-1.f,Read=-1.f;
+        int Started[Tracks]={},Line=-1,Exam=-1,Serial=-1;
+        bool Paused=false,Dropping=false,Live[Tracks]={},Parked[Tracks]={};
+        int Focus=-1;
+        float Dwell=0.f;
     } Spot;
     struct FWatch {
         bool Open=false,Pointing=false,SuppressAlt=false;

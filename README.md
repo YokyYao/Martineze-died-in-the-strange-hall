@@ -1,6 +1,6 @@
 # 马丁内斯死在惊奇馆 · 巨人馆
 
-**开发版 0.3.4　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
+**开发版 0.3.5　·　Apple 芯片 Mac　·　Unreal Engine 5.9**
 
 ## 要装什么才能玩？
 
@@ -140,7 +140,18 @@ UE_ROOT="/Volumes/Games/UE_5.9" bash 试玩巨人馆.command
 
 [游戏代码](Unreal/RainMuseum/Source/RainMuseum)负责移动、物品、对话、模型和举证。[本地角色](agent)负责语义识别与对白。案情相关的[回归测试](test)含有剧透，建议通关后阅读。
 
-[复盘混音](Unreal/RainMuseum/Content/Archive/Sound/mech1.uasset)包含自制机械拟音和贝多芬《科里奥兰序曲》Op. 62 的片段。音乐依据 [Breitkopf & Härtel 1862 年版 B.18](https://imslp.org/wiki/Coriolan%2C_Op.62_%28Beethoven%2C_Ludwig_van%29) 前六页摘编，在本地用 [Versilian Studios VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) 的 [CC0 采样](https://github.com/sgossner/VSCO-2-CE/blob/master/LICENSE)渲染。另有 [10 段场景配乐](Unreal/RainMuseum/Content/Archive/Sound) 取自同一版本，分别用于开场、客船、缆车、首访、返馆、夜巡、晨雾、发现、调查与推理。对白会压低配乐音量。环境声包含船舱、甲板、浪涌和雨声，望远镜、门卡、缆车踏板和舱门另有同步拟音。
+[13 段场景配乐](Unreal/RainMuseum/Content/Archive/Sound)依据十首公版作品的老版乐谱摘编，使用 [VSCO 2 Community Edition 的 CC0 乐器采样](https://github.com/sgossner/VSCO-2-CE/blob/master/LICENSE)在本地渲染。[复盘混音](Unreal/RainMuseum/Content/Archive/Sound/mech1.uasset)还包括机械拟音。玩家开始问话、翻读手记或操作建筑模型后会听到相应的曲子。短暂打开又合上手记不会切歌。对白期间自动降低音乐音量，回到探索时原曲接着播放。
+
+| 场景 | 乐谱选段 |
+| --- | --- |
+| 开场、发现现场与复盘 | 贝多芬[《科里奥兰序曲》Op.62](https://imslp.org/wiki/Coriolan%2C_Op.62_%28Beethoven%2C_Ludwig_van%29)，Breitkopf & Härtel 1862 年版 B.18 第 1–6 页 |
+| 甲板、船舱和船上交谈 | 门德尔松[《威尼斯船歌》Op.19b 第 6 首](https://s9.imslp.org/files/imglnks/usimg/e/ea/IMSLP109642-PMLP02671-Mendelssohn_Werke_Breitkopf_Gregg_Serie_11_Band_4_MB_75_Op_19b_filter.pdf)，Rietz 编 Breitkopf & Härtel 19 世纪版 M.B.75 第 13 页。探索用开头与主旋律，问话用后段 |
+| 缆车、返馆、夜巡、馆内问话 | 肖邦[《前奏曲》Op.28](https://s9.imslp.org/files/imglnks/usimg/3/3f/IMSLP254000-PMLP02344-39087013480829op28.pdf)，依次选第 4、20、2、6 首，Breitkopf & Härtel 1878 年版 |
+| 初访、手记和室内搜证 | 萨蒂[《玄秘曲》](https://s9.imslp.org/files/imglnks/usimg/6/6b/IMSLP03007-Satie-Gnossiennes123orEd.pdf)第 1、2、3 首，Rouart, Lerolle & Cie 1913 年版 |
+| 清晨 | 德彪西[《雪上足迹》](https://s9.imslp.org/files/imglnks/usimg/0/0c/IMSLP521885-PMLP2394-Debussy_Claude-Pr%C3%A9ludes_1er_Livre_Durand_7687_scan.pdf)开头四小节，Durand 1910 年版第 22 页 |
+| 建筑模型和举证 | 巴赫[《平均律键盘曲集》第一卷 C 小调前奏曲 BWV 847](https://s9.imslp.org/files/imglnks/usimg/2/2b/IMSLP173661-PMLP05948-1.pdf)第 1–12 小节，Kroll 编 1866 年版第 6 页 |
+
+环境声包含船舱、甲板、浪涌和雨声，望远镜、门卡、缆车踏板和舱门另有同步拟音。
 
 游戏里用到的节制、三名守卫、恋人和塔均使用加工后的 Tripo 人物资产。客轮、八角馆、望远镜和皮箱以 Tripo 网格为基础。船身外板、索具、门廊、书厅和铜穹顶都在 Blender 里重新制作。可步行的甲板和客舱另有按尺度制作的结构，保留楼梯、移动门和道具交互。原剧本、原模、影视母版、第三方模型权重、引擎、编译产物及个人配置不随工程上传。
 

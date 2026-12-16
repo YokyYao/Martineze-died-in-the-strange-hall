@@ -15,7 +15,8 @@ ARCHIVE = GAME/'Content/Archive'
 PAGES = ARCHIVE/'Recall'
 SRC = GAME/'Source/RainMuseum'
 PASSAGE_MUSIC = ('ChDeparture','ChAboard','ChHaul','ChRooms','ChAbsence',
-                 'ChPatrol','ChDawn','ChSight','ChExamine','ChDeduce')
+                 'ChPatrol','ChDawn','ChSight','ChExamine','ChDeduce',
+                 'ChParlor','ChInterview','ChFolio')
 PASSAGE_FOLEY = ('CabinCrossing','CabinReturn','BreakOnStone','GlassFocus',
                  'GlassRelease','CardTurn','LockedSpindle','WindowSleeve','DistantSquall','Newsprint','VaultLatch','WharfBell')
 ASSETS = [

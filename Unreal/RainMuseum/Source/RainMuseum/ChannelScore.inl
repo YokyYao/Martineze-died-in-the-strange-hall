@@ -1,19 +1,21 @@
 // The same dry cue levels drive UE playback and deterministic offscreen dailies.
-// Music is the project's chamber reduction of Beethoven Op.62, B&H B.18, 1862.
+// Interactive reductions and edition credits are documented in the project README.
 namespace Channel {
 enum Cue : int {
     Departure, Aboard, Haul, Rooms, Absence, Patrol, Dawn, Sight, Examine, Deduce,
-    Crossing, Returning, Spray, RaiseGlass, LowerGlass, TurnCard, Spindle, Glove, Thunder, Newsprint, VaultLatch, WharfBell, Count
+    Parlor, InterviewBed, Folio, Crossing, Returning, Spray, RaiseGlass, LowerGlass, TurnCard, Spindle, Glove, Thunder, Newsprint, VaultLatch, WharfBell, Count
 };
 static constexpr const TCHAR* Tags[]={
     TEXT("ChDeparture"),TEXT("ChAboard"),TEXT("ChHaul"),TEXT("ChRooms"),TEXT("ChAbsence"),
     TEXT("ChPatrol"),TEXT("ChDawn"),TEXT("ChSight"),TEXT("ChExamine"),TEXT("ChDeduce"),
+    TEXT("ChParlor"),TEXT("ChInterview"),TEXT("ChFolio"),
     TEXT("CabinCrossing"),TEXT("CabinReturn"),TEXT("BreakOnStone"),TEXT("GlassFocus"),
     TEXT("GlassRelease"),TEXT("CardTurn"),TEXT("LockedSpindle"),TEXT("WindowSleeve"),TEXT("DistantSquall"),
     TEXT("Newsprint"),TEXT("VaultLatch"),TEXT("WharfBell")};
 static_assert(UE_ARRAY_COUNT(Tags)==Count);
-static constexpr float BedGain[]={.264f,.179f,.211f,.171f,.238f,.192f,.184f,.24f,.133f,.172f};
-static constexpr bool Loop[]={false,true,false,true,false,true,false,false,true,true,false,false,true};
+static constexpr float BedGain[]={.264f,.202f,.204f,.193f,.224f,.212f,.169f,.24f,.173f,.156f,.153f,.160f,.138f};
+static constexpr bool Loop[]={false,true,false,true,false,true,false,false,true,true,true,true,true,false,false,true};
+static_assert(UE_ARRAY_COUNT(BedGain)==Crossing && UE_ARRAY_COUNT(Loop)==RaiseGlass);
 }
 void ARainPlayer::LoadChannel(){
     if(!Play||Play->bSilent)return;
@@ -32,6 +34,7 @@ void ARainPlayer::LoadChannel(){
 void ARainPlayer::ChannelMix(float dt){
     if(!Play||!Play->Chapter.Enabled)return;
     auto& D=*Play;auto& M=D.Spot;auto& V=D.Route;auto& C=D.Chapter;
+    static_assert(UE_ARRAY_COUNT(M.Mix)==Channel::RaiseGlass);
     using St=Voyage::Stage;
     // The editor-only route pre-roll does not consume the start of the score.
 #if !UE_BUILD_SHIPPING
@@ -43,14 +46,18 @@ void ARainPlayer::ChannelMix(float dt){
     const bool land=V.State==St::Land;
     const bool onshore=land||tour||night||returning||V.State==St::Light||V.State==St::Find;
     const bool conversation=Interview&&Interview->InConversation();
+    const bool cabinTalk=V.State==St::Sail&&V.Exam>=Voyage::Woman&&V.Exam<=Voyage::Helm;
+    using Beat=URainInterview::EBeat;
+    const bool answering=conversation&&(Interview->SpeakingAsTower()||
+        Interview->State==Beat::Answer||Interview->State==Beat::Reply);
     const bool voice=(V.speaking()&&!V.betweenLines()&&V.Read<Voyage::Lines[V.LineId].Duration+.08f)||
-                        (D.Reader.Playing&&!D.Reader.Paused)||conversation;
+                        (D.Reader.Playing&&!D.Reader.Paused)||answering;
     const bool presentation=D.Study.playback||(D.bAerial&&!V.active());
     const bool moved=M.Serial!=V.Serial;
     const float music=.1f*D.Prefs.score,foley=.1f*D.Prefs.coast;
     if(moved){
         M.LastT=-1.f;M.Line=-1;M.Exam=-1;M.Dropping=false;M.Read=-1.f;
-        M.Serial=V.Serial;
+        M.Serial=V.Serial;M.Dwell=0.f;M.Focus=-1;
     }
     float targets[Channel::RaiseGlass]={};
     int cue=-1;
@@ -72,11 +79,28 @@ void ARainPlayer::ChannelMix(float dt){
         else if(C.active()||C.film())cue=Channel::Examine;
     }
     dt=FMath::Clamp(dt,.0001f,.1f);
+    // Let the first gesture land before changing music. Paging within the
+    // journal, presenting a clue and typing are all continuous interactions.
+    if(!pause){
+        int focus=-1;
+        if(!title&&!presentation&&C.active()){
+            if(cabinTalk)focus=Channel::Parlor;
+            else if(!V.active()&&conversation)focus=Channel::InterviewBed;
+            else if(!V.active()&&!D.Room.survey&&
+                    (D.Room.notes||D.Room.reading==3||D.Room.reading==4))focus=Channel::Folio;
+        }
+        if(M.Focus!=focus){M.Focus=focus;M.Dwell=0.f;}
+        if(focus>=0){
+            M.Dwell=FMath::Min(1.f,M.Dwell+dt);
+            if(M.Dwell>=(focus==Channel::Folio?.73f:.48f))cue=focus;
+        }
+    }
     auto approach=[&](float& v,float target,float up,float down){
         v+=(target-v)*(1.f-FMath::Exp(-dt/(target>v?up:down)));
     };
     if(!pause){
-        approach(M.Duck,voice?(V.film()?.595f:conversation?.41f:.511f):1.f,.634f,.112f);
+        const float clear=conversation||cabinTalk?.84f:1.f;
+        approach(M.Duck,voice?(V.film()?.595f:(conversation||cabinTalk)?.46f:.536f):clear,.758f,.112f);
         if(cue>=0){
             float level=Channel::BedGain[cue];
             if(V.State==St::Inlet&&!V.inGallery()&&(V.LineId==4||V.LineId==5))level*=.651f;
@@ -100,8 +124,15 @@ void ARainPlayer::ChannelMix(float dt){
             if(IsValid(player))player->SetPaused(true);
             continue;
         }
-        if(M.Paused&&IsValid(player))player->SetPaused(false);
-        bool requested=targets[i]>.0001f;
+        const bool requested=targets[i]>.0001f;
+        // Only keep loops belonging to the current playable area. Pausing the
+        // component preserves its decoder position, even on compressed builds.
+        const bool keep=!title&&((V.ship()&&(i==Channel::Aboard||i==Channel::Parlor))||
+            (!V.active()&&(i==Channel::Examine||i==Channel::Deduce||
+                           i==Channel::InterviewBed||i==Channel::Folio)));
+        if(M.Parked[i]&&!requested&&keep)continue;
+        if((M.Paused||M.Parked[i])&&IsValid(player)&&(!M.Parked[i]||requested))player->SetPaused(false);
+        M.Parked[i]=false;
         if(requested&&(!M.Live[i]||(one&&M.Serial!=M.Started[i]&&i!=Channel::Dawn))){
             if(IsValid(player)){player->Stop();player->DestroyComponent();}
             M.Playtime[i]=0;M.Started[i]=M.Serial;M.Live[i]=true;
@@ -116,11 +147,16 @@ void ARainPlayer::ChannelMix(float dt){
             }
         }
         if(!M.Live[i])continue;
-        approach(M.Mix[i],targets[i],i==Channel::Sight?.089f:musical?.304f:.087f,
-                 requested?.107f:presentation?.087f:musical?.347f:.138f);
+        approach(M.Mix[i],targets[i],i==Channel::Sight?.089f:keep?.53f:musical?.304f:.087f,
+                 requested?.107f:presentation?.087f:keep?.314f:musical?.347f:.138f);
         const float gain=M.Mix[i]*(musical?music:foley);
         if(IsValid(player))player->SetVolumeMultiplier(FMath::Max(.00001f,gain));
         if(!requested&&M.Mix[i]<.00059f){
+            if(keep){
+                if(IsValid(player))player->SetPaused(true);
+                M.Parked[i]=true;
+                continue;
+            }
             if(IsValid(player)){player->Stop();player->DestroyComponent();}
             if(ChannelBeds.IsValidIndex(i))ChannelBeds[i]=nullptr;
             M.Mix[i]=0;M.Live[i]=false;
